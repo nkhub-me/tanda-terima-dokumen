@@ -167,7 +167,6 @@
   <header id="mainHeader" class="no-print bg-slate-900 text-white px-2.5 py-2 md:px-4 md:py-3 shadow-md sticky top-0 z-30 transition-all">
     <div class="max-w-[1650px] mx-auto flex flex-wrap items-center justify-between gap-2 md:gap-3">
       <div class="flex items-center gap-2 min-w-0">
-        <span class="bg-emerald-500 text-slate-950 font-bold text-[10px] md:text-xs px-2 py-0.5 md:px-2.5 md:py-1 rounded tracking-wide shrink-0">SHEET + FORM</span>
         <div class="truncate">
           <h1 class="text-xs md:text-base font-bold leading-tight truncate">TANDA TERIMA PERMINTAAN DAN PEMERIKSAAN BERKAS</h1>
           <p class="hidden sm:block text-xs text-slate-300 truncate">BPR MODERN EXPRES CABANG LUWUK &bull; Entri Unlimited &amp; Auto-Sync Drive/Sheet</p>
@@ -176,9 +175,8 @@
 
       <!-- VIEW SWITCHER -->
       <div class="flex items-center bg-slate-800 p-0.5 md:p-1 rounded-lg border border-slate-700 text-[11px] md:text-xs">
-        <button id="btnViewSplit" type="button" onclick="setViewMode('split')" class="px-2 py-1 md:px-3 md:py-1.5 rounded-md font-medium bg-blue-600 text-white transition">Split</button>
-        <button id="btnViewSheet" type="button" onclick="setViewMode('sheet')" class="px-2 py-1 md:px-3 md:py-1.5 rounded-md font-medium text-slate-300 hover:text-white transition">Sheet</button>
-        <button id="btnViewForm" type="button" onclick="setViewMode('form')" class="px-2 py-1 md:px-3 md:py-1.5 rounded-md font-medium text-slate-300 hover:text-white transition">Form</button>
+        <button id="btnViewSheet" type="button" onclick="setViewMode('sheet')" class="px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-medium bg-blue-600 text-white transition">Sheet</button>
+        <button id="btnViewForm" type="button" onclick="setViewMode('form')" class="px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-medium text-slate-300 hover:text-white transition">Form</button>
       </div>
 
       <!-- ACTION BUTTONS -->
@@ -193,10 +191,6 @@
           <a id="openSheetLink" href="https://docs.google.com/spreadsheets/d/1D0Yz-xmsajWixhUMbf7Iukl3N2KvJjCEWlJ3qJcimss/edit" target="_blank" rel="noopener noreferrer" class="hidden md:inline-block bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">
             Buka Worksheet
           </a>
-          <label class="hidden md:inline-block cursor-pointer bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">
-            <span>Impor</span>
-            <input type="file" id="importFile" accept=".xlsx,.xls,.csv,.json" class="hidden" onchange="handleImport(event)" />
-          </label>
           <button type="button" onclick="exportXLSX()" class="hidden md:inline-block bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded-md font-medium transition">.XLSX</button>
           <button type="button" onclick="exportJSON()" class="hidden md:inline-block bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">JSON</button>
           <button type="button" onclick="window.print()" class="bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-1 md:px-3.5 md:py-1.5 rounded-md font-semibold shadow transition">Cetak</button>
@@ -226,12 +220,6 @@
         </label>
         <button type="button" id="btnConnectGoogle" onclick="connectGoogle()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-2 py-0.5 md:px-2.5 md:py-1 rounded transition">
           Hubungkan Akun Google
-        </button>
-        <button type="button" onclick="syncToGoogleSheets(false)" class="bg-blue-600 hover:bg-blue-500 text-white font-medium px-2 py-0.5 md:px-2.5 md:py-1 rounded transition">
-          Sinkron
-        </button>
-        <button type="button" onclick="pullFromGoogleSheets()" class="bg-slate-700 hover:bg-slate-600 text-white font-medium px-2 py-0.5 md:px-2.5 md:py-1 rounded transition">
-          Tarik
         </button>
         <button type="button" onclick="backupToGoogleDrive()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-2 py-0.5 md:px-2.5 md:py-1 rounded transition">
           Backup
@@ -1932,8 +1920,9 @@ function jsonOut(obj) {
     function setViewMode(mode) {
       const formPanel = document.getElementById('formPanel');
       const sheetPanel = document.getElementById('sheetPanel');
+      if (!formPanel || !sheetPanel) return;
+
       const btns = {
-        split: document.getElementById('btnViewSplit'),
         sheet: document.getElementById('btnViewSheet'),
         form: document.getElementById('btnViewForm')
       };
@@ -1942,21 +1931,17 @@ function jsonOut(obj) {
         b.classList.remove('bg-blue-600', 'text-white');
         b.classList.add('text-slate-300');
       });
-      if (btns[mode]) {
-        btns[mode].classList.add('bg-blue-600', 'text-white');
-        btns[mode].classList.remove('text-slate-300');
+      const activeMode = mode === 'form' ? 'form' : 'sheet';
+      if (btns[activeMode]) {
+        btns[activeMode].classList.add('bg-blue-600', 'text-white');
+        btns[activeMode].classList.remove('text-slate-300');
       }
 
-      if (mode === 'split') {
-        formPanel.classList.remove('hidden');
-        sheetPanel.classList.remove('hidden');
-        formPanel.className = 'no-print w-full lg:col-span-4 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-4';
-        sheetPanel.className = 'w-full lg:col-span-8 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-3 md:p-4 sheet-container';
-      } else if (mode === 'sheet') {
+      if (activeMode === 'sheet') {
         formPanel.classList.add('hidden');
         sheetPanel.classList.remove('hidden');
         sheetPanel.className = 'w-full lg:col-span-12 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-3 md:p-4 sheet-container';
-      } else if (mode === 'form') {
+      } else {
         sheetPanel.classList.add('hidden');
         formPanel.classList.remove('hidden');
         formPanel.className = 'no-print w-full lg:col-span-8 lg:col-start-3 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-3 sm:p-5';
@@ -2101,6 +2086,7 @@ function jsonOut(obj) {
       ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima', 'modalPad'].forEach(initCanvasPad);
       loadGoogleConfig();
       loadState();
+      setViewMode('sheet');
       if (googleConfig.webhookUrl && googleConfig.autoSync) {
         pullFromGoogleSheets();
       }
