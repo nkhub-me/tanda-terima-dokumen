@@ -164,87 +164,87 @@
   </div>
 
   <!-- TOP NAVBAR -->
-  <header class="no-print bg-slate-900 text-white px-4 py-3 shadow-md sticky top-0 z-30">
-    <div class="max-w-[1650px] mx-auto flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <span class="bg-emerald-500 text-slate-950 font-bold text-xs px-2.5 py-1 rounded tracking-wide">SHEET + FORM</span>
-        <div>
-          <h1 class="text-sm md:text-base font-bold leading-tight">TANDA TERIMA PERMINTAAN DAN PEMERIKSAAN BERKAS</h1>
-          <p class="text-xs text-slate-300">BPR MODERN EXPRES CABANG LUWUK &bull; Entri Unlimited &amp; Auto-Sync Drive/Sheet</p>
+  <header id="mainHeader" class="no-print bg-slate-900 text-white px-2.5 py-2 md:px-4 md:py-3 shadow-md sticky top-0 z-30 transition-all">
+    <div class="max-w-[1650px] mx-auto flex flex-wrap items-center justify-between gap-2 md:gap-3">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="bg-emerald-500 text-slate-950 font-bold text-[10px] md:text-xs px-2 py-0.5 md:px-2.5 md:py-1 rounded tracking-wide shrink-0">SHEET + FORM</span>
+        <div class="truncate">
+          <h1 class="text-xs md:text-base font-bold leading-tight truncate">TANDA TERIMA PERMINTAAN DAN PEMERIKSAAN BERKAS</h1>
+          <p class="hidden sm:block text-xs text-slate-300 truncate">BPR MODERN EXPRES CABANG LUWUK &bull; Entri Unlimited &amp; Auto-Sync Drive/Sheet</p>
         </div>
       </div>
 
       <!-- VIEW SWITCHER -->
-      <div class="flex items-center bg-slate-800 p-1 rounded-lg border border-slate-700 text-xs">
-        <button id="btnViewSplit" type="button" onclick="setViewMode('split')" class="px-3 py-1.5 rounded-md font-medium bg-blue-600 text-white transition">Split</button>
-        <button id="btnViewSheet" type="button" onclick="setViewMode('sheet')" class="px-3 py-1.5 rounded-md font-medium text-slate-300 hover:text-white transition">Spreadsheet</button>
-        <button id="btnViewForm" type="button" onclick="setViewMode('form')" class="px-3 py-1.5 rounded-md font-medium text-slate-300 hover:text-white transition">Form Input</button>
+      <div class="flex items-center bg-slate-800 p-0.5 md:p-1 rounded-lg border border-slate-700 text-[11px] md:text-xs">
+        <button id="btnViewSplit" type="button" onclick="setViewMode('split')" class="px-2 py-1 md:px-3 md:py-1.5 rounded-md font-medium bg-blue-600 text-white transition">Split</button>
+        <button id="btnViewSheet" type="button" onclick="setViewMode('sheet')" class="px-2 py-1 md:px-3 md:py-1.5 rounded-md font-medium text-slate-300 hover:text-white transition">Sheet</button>
+        <button id="btnViewForm" type="button" onclick="setViewMode('form')" class="px-2 py-1 md:px-3 md:py-1.5 rounded-md font-medium text-slate-300 hover:text-white transition">Form</button>
       </div>
 
       <!-- ACTION BUTTONS -->
-      <div class="flex flex-wrap items-center gap-2 text-xs">
-        <button type="button" onclick="openGoogleSettings()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-md font-semibold transition">
-          Pengaturan Drive &amp; Sheet
+      <div class="flex items-center gap-1.5 md:gap-2 text-[11px] md:text-xs w-full sm:w-auto justify-between sm:justify-end">
+        <div class="flex flex-wrap items-center gap-1.5 md:gap-2">
+          <button type="button" onclick="openGoogleSettings()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-semibold transition">
+            Drive &amp; Sheet
+          </button>
+          <button type="button" onclick="createSpreadsheetInDrive()" class="hidden sm:inline-block bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-md font-semibold transition">
+            + Buat Spreadsheet Baru
+          </button>
+          <a id="openSheetLink" href="https://docs.google.com/spreadsheets/d/1D0Yz-xmsajWixhUMbf7Iukl3N2KvJjCEWlJ3qJcimss/edit" target="_blank" rel="noopener noreferrer" class="hidden md:inline-block bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">
+            Buka Worksheet
+          </a>
+          <label class="hidden md:inline-block cursor-pointer bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">
+            <span>Impor</span>
+            <input type="file" id="importFile" accept=".xlsx,.xls,.csv,.json" class="hidden" onchange="handleImport(event)" />
+          </label>
+          <button type="button" onclick="exportXLSX()" class="hidden md:inline-block bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded-md font-medium transition">.XLSX</button>
+          <button type="button" onclick="exportJSON()" class="hidden md:inline-block bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">JSON</button>
+          <button type="button" onclick="window.print()" class="bg-blue-600 hover:bg-blue-500 text-white px-2.5 py-1 md:px-3.5 md:py-1.5 rounded-md font-semibold shadow transition">Cetak</button>
+        </div>
+        <button type="button" id="btnToggleSyncBar" onclick="toggleMobileSyncBar()" class="sm:hidden bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-2 py-1 rounded text-[10px] font-medium">
+          Sync ▾
         </button>
-        <button type="button" onclick="createSpreadsheetInDrive()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-md font-semibold transition">
-          + Buat Spreadsheet Baru
-        </button>
-        <a id="openSheetLink" href="https://docs.google.com/spreadsheets/d/1D0Yz-xmsajWixhUMbf7Iukl3N2KvJjCEWlJ3qJcimss/edit" target="_blank" rel="noopener noreferrer" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">
-          Buka Worksheet
-        </a>
-        <label class="cursor-pointer bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">
-          <span>Impor</span>
-          <input type="file" id="importFile" accept=".xlsx,.xls,.csv,.json" class="hidden" onchange="handleImport(event)" />
-        </label>
-        <button type="button" onclick="exportXLSX()" class="bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded-md font-medium transition">.XLSX</button>
-        <button type="button" onclick="exportJSON()" class="bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">JSON</button>
-        <button type="button" onclick="window.print()" class="bg-blue-600 hover:bg-blue-500 text-white px-3.5 py-1.5 rounded-md font-semibold shadow transition">Cetak</button>
       </div>
     </div>
 
     <!-- GOOGLE SYNC & DRIVE BAR -->
-    <div class="max-w-[1650px] mx-auto mt-2.5 pt-2.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <div class="flex flex-wrap items-center gap-2">
-        <span id="syncStatusBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800 text-slate-200 border border-slate-700 font-medium">
+    <div id="syncBarDetails" class="hidden sm:flex max-w-[1650px] mx-auto mt-1.5 pt-1.5 md:mt-2.5 md:pt-2.5 border-t border-slate-800 flex-wrap items-center justify-between gap-1.5 md:gap-2 text-[11px] md:text-xs">
+      <div class="flex flex-wrap items-center gap-1.5 md:gap-2">
+        <span id="syncStatusBadge" class="inline-flex items-center gap-1.5 px-2 py-0.5 md:px-2.5 md:py-1 rounded-full bg-slate-800 text-slate-200 border border-slate-700 font-medium">
           <span id="syncDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
           <span id="syncStatusText">Mode Lokal Aktif (Siap Auto-Sync)</span>
         </span>
-        <span id="activeSheetInfo" class="text-slate-400 font-mono text-[11px] truncate max-w-[260px]">
+        <span id="activeSheetInfo" class="hidden md:inline text-slate-400 font-mono text-[11px] truncate max-w-[260px]">
           Sheet ID: 1D0Yz-xmsajWixhUMbf7Iukl3N2KvJjCEWlJ3qJcimss
         </span>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <label class="inline-flex items-center gap-1.5 cursor-pointer bg-slate-800 hover:bg-slate-700 px-2.5 py-1 rounded border border-slate-700">
+      <div class="flex flex-wrap items-center gap-1.5 md:gap-2">
+        <label class="inline-flex items-center gap-1 cursor-pointer bg-slate-800 hover:bg-slate-700 px-2 py-0.5 md:px-2.5 md:py-1 rounded border border-slate-700">
           <input type="checkbox" id="toggleAutoSync" checked onchange="toggleAutoSyncSetting(this.checked)" class="rounded text-blue-500" />
-          <span>Auto-Sync Otomatis</span>
+          <span>Auto-Sync</span>
         </label>
-        <button type="button" id="btnConnectGoogle" onclick="connectGoogle()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-2.5 py-1 rounded transition">
+        <button type="button" id="btnConnectGoogle" onclick="connectGoogle()" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-2 py-0.5 md:px-2.5 md:py-1 rounded transition">
           Hubungkan Akun Google
         </button>
-        <button type="button" onclick="syncToGoogleSheets(false)" class="bg-blue-600 hover:bg-blue-500 text-white font-medium px-2.5 py-1 rounded transition">
-          Sinkron ke Sheet
+        <button type="button" onclick="syncToGoogleSheets(false)" class="bg-blue-600 hover:bg-blue-500 text-white font-medium px-2 py-0.5 md:px-2.5 md:py-1 rounded transition">
+          Sinkron
         </button>
-        <button type="button" onclick="pullFromGoogleSheets()" class="bg-slate-700 hover:bg-slate-600 text-white font-medium px-2.5 py-1 rounded transition">
-          Tarik dari Sheet
+        <button type="button" onclick="pullFromGoogleSheets()" class="bg-slate-700 hover:bg-slate-600 text-white font-medium px-2 py-0.5 md:px-2.5 md:py-1 rounded transition">
+          Tarik
         </button>
-        <button type="button" onclick="backupToGoogleDrive()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-2.5 py-1 rounded transition">
-          Backup ke Drive
+        <button type="button" onclick="backupToGoogleDrive()" class="bg-emerald-600 hover:bg-emerald-500 text-white font-medium px-2 py-0.5 md:px-2.5 md:py-1 rounded transition">
+          Backup
         </button>
       </div>
     </div>
   </header>
 
   <!-- MAIN WORKSPACE -->
-  <main class="flex-1 max-w-[1650px] w-full mx-auto p-3 md:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+  <main class="flex-1 max-w-[1650px] w-full mx-auto p-1.5 sm:p-3 md:p-4 grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-4 items-start">
 
     <!-- LEFT PANEL: FORM INPUT TANPA BATAS -->
-    <section id="formPanel" class="no-print lg:col-span-4 bg-white rounded-xl shadow-sm border border-slate-200 p-4">
-      <div class="flex items-center justify-between border-b border-slate-200 pb-3 mb-3">
-        <div>
-          <h2 class="text-sm font-bold text-slate-800" id="formTitle">Form Input Berkas Baru</h2>
-          <p class="text-xs text-slate-500">Isi data &amp; tanda tangan; baris baru otomatis tersedia tanpa batas.</p>
-        </div>
+    <section id="formPanel" class="no-print w-full lg:col-span-4 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-4">
         <span id="editBadge" class="hidden bg-amber-100 text-amber-800 text-[11px] font-semibold px-2 py-0.5 rounded-full">Mode Edit</span>
       </div>
 
@@ -1950,16 +1950,16 @@ function jsonOut(obj) {
       if (mode === 'split') {
         formPanel.classList.remove('hidden');
         sheetPanel.classList.remove('hidden');
-        formPanel.className = 'no-print lg:col-span-4 bg-white rounded-xl shadow-sm border border-slate-200 p-4';
-        sheetPanel.className = 'lg:col-span-8 bg-white rounded-xl shadow-sm border border-slate-200 p-3 md:p-4 sheet-container';
+        formPanel.className = 'no-print w-full lg:col-span-4 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-4';
+        sheetPanel.className = 'w-full lg:col-span-8 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-3 md:p-4 sheet-container';
       } else if (mode === 'sheet') {
         formPanel.classList.add('hidden');
         sheetPanel.classList.remove('hidden');
-        sheetPanel.className = 'lg:col-span-12 bg-white rounded-xl shadow-sm border border-slate-200 p-3 md:p-4 sheet-container';
+        sheetPanel.className = 'w-full lg:col-span-12 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-3 md:p-4 sheet-container';
       } else if (mode === 'form') {
         sheetPanel.classList.add('hidden');
         formPanel.classList.remove('hidden');
-        formPanel.className = 'no-print lg:col-span-8 lg:col-start-3 bg-white rounded-xl shadow-sm border border-slate-200 p-5';
+        formPanel.className = 'no-print w-full lg:col-span-8 lg:col-start-3 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-3 sm:p-5';
       }
 
       ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima'].forEach(id => {
@@ -1967,149 +1967,19 @@ function jsonOut(obj) {
       });
     }
 
-    function sendViaHiddenForm(url, payloadObj) {
-      return new Promise((resolve, reject) => {
-        try {
-          const iframeName = 'gas_sync_frame_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
-          const iframe = document.createElement('iframe');
-          iframe.name = iframeName;
-          iframe.style.display = 'none';
-          document.body.appendChild(iframe);
-
-          const form = document.createElement('form');
-          form.method = 'POST';
-          form.action = url;
-          form.target = iframeName;
-          form.style.display = 'none';
-
-          const input = document.createElement('input');
-          input.type = 'hidden';
-          input.name = 'payload';
-          input.value = JSON.stringify(payloadObj);
-          form.appendChild(input);
-
-          document.body.appendChild(form);
-
-          let settled = false;
-          const cleanup = () => {
-            setTimeout(() => {
-              try { form.remove(); } catch (_) {}
-              try { iframe.remove(); } catch (_) {}
-            }, 1500);
-          };
-
-          const finishOk = (mode = 'form_post') => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timeoutId);
-            cleanup();
-            resolve({ ok: true, mode });
-          };
-
-          const finishErr = (message) => {
-            if (settled) return;
-            settled = true;
-            clearTimeout(timeoutId);
-            cleanup();
-            reject(new Error(message));
-          };
-
-          const timeoutId = setTimeout(() => {
-            finishOk('form_post_timeout');
-          }, 8000);
-
-          iframe.addEventListener('load', () => {
-            try {
-              const doc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
-              const rawText = doc && doc.body ? (doc.body.innerText || doc.body.textContent || '').trim() : '';
-              if (rawText) {
-                try {
-                  const parsed = JSON.parse(rawText);
-                  if (parsed && parsed.ok === false) {
-                    finishErr(parsed.error || 'Apps Script mengembalikan status gagal');
-                    return;
-                  }
-                  if (parsed && parsed.ok === true) {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(timeoutId);
-                    cleanup();
-                    resolve(parsed);
-                    return;
-                  }
-                } catch (_) {
-                  if (/sign in|accounts\.google\.com|service login/i.test(rawText)) {
-                    finishErr('Akses Web App ditolak. Atur "Who has access: Anyone" pada Deployment Web App.');
-                    return;
-                  }
-                  if (/script function not found|cannot find method|exception/i.test(rawText)) {
-                    finishErr('Terjadi error di kode Google Apps Script. Periksa eksekusi di menu Apps Script.');
-                    return;
-                  }
-                }
-              }
-            } catch (_) {}
-            setTimeout(() => finishOk('form_post_loaded'), 500);
-          }, { once: true });
-
-          iframe.addEventListener('error', () => {
-            finishErr('Gagal memuat respons dari Web App URL. Periksa koneksi internet dan URL.');
-          }, { once: true });
-
-          form.submit();
-        } catch (err) {
-          reject(err);
-        }
-      });
-    }
-
-    async function sendWebhookPayload(extraPayload = {}) {
-      if (!googleConfig.webhookUrl) {
-        throw new Error('Google Apps Script Web App URL belum diisi.');
-      }
-      const body = {
-        spreadsheetId: googleConfig.spreadsheetId || 'AUTO_CREATE',
-        sheetName: googleConfig.sheetName || '',
-        folderId: googleConfig.folderId || '',
-        rootFolderName: googleConfig.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk',
-        token: googleConfig.accessTokenSecret || '',
-        mainTitle: document.getElementById('docMainTitle').value,
-        subTitle: document.getElementById('docSubTitle').value,
-        rows,
-        ...extraPayload
-      };
-
-      try {
-        const response = await fetch(googleConfig.webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify(body),
-          redirect: 'follow'
-        });
-        const text = await response.text();
-        try {
-          const parsed = JSON.parse(text);
-          if (parsed && parsed.ok === false) {
-            throw new Error(parsed.error || 'Apps Script menolak permintaan');
-          }
-          return parsed;
-        } catch (parseErr) {
-          if (parseErr && parseErr.message && !parseErr.message.includes('JSON')) {
-            throw parseErr;
-          }
-          if (/sign in|accounts\.google\.com|service login/i.test(text)) {
-            throw new Error('Akses Web App memerlukan login. Setel "Who has access: Anyone".');
-          }
-          if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-          }
-          return { ok: true, raw: text };
-        }
-      } catch (err) {
-        if (err && /Who has access|Apps Script menolak|HTTP 401|HTTP 403/i.test(err.message || '')) {
-          throw err;
-        }
-        return await sendViaHiddenForm(googleConfig.webhookUrl, body);
+    function toggleMobileSyncBar() {
+      const bar = document.getElementById('syncBarDetails');
+      const btn = document.getElementById('btnToggleSyncBar');
+      if (!bar) return;
+      const isHidden = bar.classList.contains('hidden');
+      if (isHidden) {
+        bar.classList.remove('hidden');
+        bar.classList.add('flex');
+        if (btn) btn.textContent = 'Sync ▴';
+      } else {
+        bar.classList.add('hidden');
+        bar.classList.remove('flex');
+        if (btn) btn.textContent = 'Sync ▾';
       }
     }
 
