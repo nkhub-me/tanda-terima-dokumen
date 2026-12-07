@@ -39,8 +39,11 @@
           <button type="button" onclick="openGoogleSettings()" class="bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-semibold transition">
             Drive &amp; Sheet
           </button>
-          <a id="openSheetLink" href="https://docs.google.com/spreadsheets/u/0/" target="_blank" rel="noopener noreferrer" onclick="return handleOpenWorksheetClick(event)" class="hidden md:inline-block bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">
-            Buka Worksheet
+          <button type="button" id="btnCreateSpreadsheet" onclick="createSpreadsheetInDrive()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-semibold transition">
+            + Buat Spreadsheet Baru
+          </button>
+          <a id="openSheetLink" href="#" onclick="return handleOpenWorksheetClick(event)" title="Belum ada worksheet: klik + Buat Spreadsheet Baru terlebih dahulu" class="inline-block bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-medium transition">
+            Buka Worksheet (Belum Ada)
           </a>
           <button type="button" onclick="exportXLSX()" class="hidden md:inline-block bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded-md font-medium transition">.XLSX</button>
           <button type="button" onclick="exportJSON()" class="hidden md:inline-block bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-md font-medium transition">JSON</button>
@@ -331,17 +334,17 @@
 
       <div class="space-y-3 text-xs">
         <div class="bg-blue-50 border border-blue-200 rounded-lg p-3 text-blue-950 space-y-1">
-          <div class="font-bold">Cara Menghubungkan ke Google Drive &amp; Sheets Anda:</div>
+          <div class="font-bold">Cara Membuat Worksheet Baru (Otomatis Terkunci ke File Pertama):</div>
           <p class="text-[11px] leading-relaxed">
-            1. Buat file Google Sheets baru di Google Drive Anda &rarr; buka <strong>Extensions &rarr; Apps Script</strong>.<br/>
-            2. Salin kode Apps Script di bawah, tempelkan ke <code>Kode.gs</code>, lalu klik <strong>Deploy &rarr; New deployment &rarr; Web app</strong> (<em>Execute as: Me</em>, <em>Who has access: Anyone</em>).<br/>
-            3. Tempelkan <strong>Web App URL</strong> (berakhiran <code>/exec</code>) dan <strong>Spreadsheet ID</strong> Anda di bawah ini.
+            1. Hubungkan akun Google Anda (isi <strong>OAuth Client ID</strong> lalu klik <strong>Hubungkan Akun Google</strong>) <em>atau</em> tempelkan <strong>Google Apps Script Web App URL</strong> (<code>/exec</code>) di bawah.<br/>
+            2. Klik <strong>+ Buat Spreadsheet Baru</strong>. Sistem otomatis membuat file Google Sheets lengkap dengan <strong>format tabel 13 kolom</strong>.<br/>
+            3. Setelah terbentuk, <strong>Spreadsheet ID &amp; menu Buat Spreadsheet Baru otomatis terkunci permanen</strong>, dan tombol <strong>Buka Worksheet</strong> selalu membuka file pertama tersebut.
           </p>
         </div>
 
         <div>
           <label class="block font-semibold text-slate-700 mb-1">
-            Google Apps Script Web App URL (Wajib Berakhiran /exec)
+            Google Apps Script Web App URL (Berakhiran /exec)
           </label>
           <input type="url" id="cfgWebhookUrl" oninput="updateShareableDeviceLinkPreview()" placeholder="https://script.google.com/macros/s/.../exec" class="w-full border border-slate-300 rounded-md px-3 py-2 font-mono text-xs focus:outline-none focus:border-blue-500" />
         </div>
@@ -355,15 +358,18 @@
 
         <div>
           <label class="block font-semibold text-slate-700 mb-1">
-            Google OAuth 2.0 Client ID (Opsional — Alternatif Tanpa Apps Script)
+            Google OAuth 2.0 Client ID (Untuk Buat Worksheet Langsung via Login Google)
           </label>
           <input type="text" id="cfgClientId" placeholder="1234567890-abcdef.apps.googleusercontent.com" class="w-full border border-slate-300 rounded-md px-3 py-2 font-mono text-xs focus:outline-none focus:border-blue-500" />
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block font-semibold text-slate-700 mb-1">Spreadsheet ID Google Sheets Anda</label>
-            <input type="text" id="cfgSpreadsheetId" oninput="updateShareableDeviceLinkPreview()" placeholder="Salin ID dari URL /d/.../edit" class="w-full border border-slate-300 rounded-md px-3 py-2 font-mono text-xs focus:outline-none focus:border-blue-500" />
+            <div class="flex items-center justify-between mb-1">
+              <label class="font-semibold text-slate-700">Spreadsheet ID Worksheet</label>
+              <span id="cfgSheetLockBadge" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">Belum Dibuat</span>
+            </div>
+            <input type="text" id="cfgSpreadsheetId" oninput="updateShareableDeviceLinkPreview()" placeholder="Otomatis terisi &amp; terkunci saat Buat Spreadsheet Baru" class="w-full border border-slate-300 rounded-md px-3 py-2 font-mono text-xs focus:outline-none focus:border-blue-500" />
           </div>
           <div>
             <label class="block font-semibold text-slate-700 mb-1">Nama Tab Worksheet (Opsional)</label>
@@ -412,7 +418,7 @@
       <div class="flex flex-wrap justify-end gap-2 pt-3 border-t">
         <button type="button" onclick="closeGoogleSettings()" class="px-3.5 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-xs font-medium">Tutup</button>
         <button type="button" onclick="saveGoogleSettings(false)" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold">Simpan Pengaturan</button>
-        <button type="button" onclick="saveGoogleSettings(true)" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold">Simpan &amp; Hubungkan</button>
+        <button type="button" id="btnModalCreateSheet" onclick="saveAndCreateSpreadsheet()" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold">+ Simpan &amp; Buat Spreadsheet Baru</button>
       </div>
     </div>
   </div>
