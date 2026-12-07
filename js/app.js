@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'bpr_luwuk_tanda_terima_v5';
 const CONFIG_KEY = 'bpr_luwuk_google_config_v5';
-const DEFAULT_SPREADSHEET_ID = '1D0Yz-xmsajWixhUMbf7Iukl3N2KvJjCEWlJ3qJcimss';
+const DEFAULT_SPREADSHEET_ID = '''';
 
 const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
   try {
