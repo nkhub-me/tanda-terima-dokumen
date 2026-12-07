@@ -976,27 +976,6 @@ async function ensureOAuthDriveFolderId() {
   return '';
 }
 
-async function moveFileToConfiguredDriveFolder(fileId) {
-  if (!oauthToken || !fileId) return;
-  try {
-    const targetFolderId = await ensureOAuthDriveFolderId();
-    if (!targetFolderId) return;
-    const metaRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=parents`, {
-      headers: { Authorization: `Bearer ${oauthToken}` }
-    });
-    if (!metaRes.ok) return;
-    const meta = await metaRes.json();
-    const prevParents = Array.isArray(meta.parents) ? meta.parents.join(',') : '';
-    if (Array.isArray(meta.parents) && meta.parents.includes(targetFolderId)) return;
-    await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?addParents=${encodeURIComponent(targetFolderId)}&removeParents=${encodeURIComponent(prevParents)}`, {
-      method: 'PATCH',
-      headers: { Authorization: `Bearer ${oauthToken}` }
-    });
-  } catch (err) {
-    console.warn('Gagal memindahkan file ke folder Drive:', err);
-  }
-}
-
 function sendViaHiddenForm(url, payloadObj) {
   return new Promise((resolve, reject) => {
     try {
@@ -1717,16 +1696,20 @@ function exportJSON() {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima', 'modalPad'].forEach(initCanvasPad);
-  loadGoogleConfig();
-  loadState();
-  setViewMode('sheet');
-  if (googleConfig.webhookUrl && googleConfig.autoSync) {
-    pullFromGoogleSheets();
-  }
-  loadGsiScript().then((ok) => {
-    if (ok && googleConfig.clientId) {
-      ensureTokenClient();
+  try {
+    ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima', 'modalPad'].forEach(initCanvasPad);
+    loadGoogleConfig();
+    loadState();
+    setViewMode('sheet');
+    if (googleConfig.webhookUrl && googleConfig.autoSync) {
+      pullFromGoogleSheets();
     }
-  });
+    loadGsiScript().then((ok) => {
+      if (ok && googleConfig.clientId) {
+        ensureTokenClient();
+      }
+    });
+  } catch (err) {
+    console.error('Error inisialisasi halaman:', err);
+  }
 });
