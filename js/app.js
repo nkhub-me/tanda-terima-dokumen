@@ -29,6 +29,7 @@ const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
       : ss.getSheets()[0];
 
     writeRowsToSheet(sheet, data.mainTitle, data.subTitle, data.rows || []);
+    writeSignaturesSheet(ss, sheet.getName(), data.rows || []);
 
     if (data.saveDriveBackup) {
       const rootFolder = getOrCreateFolder(null, data.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk');
@@ -96,6 +97,72 @@ function writeRowsToSheet(sheet, mainTitle, subTitle, rows) {
   sheet.getRange(1, 1, values.length, COLS).setValues(values);
 }
 
+function writeSignaturesSheet(ss, targetSheetName, rows) {
+  const sigSheetName = '_TTD_DATA';
+  let sigSheet = ss.getSheetByName(sigSheetName);
+  if (!sigSheet) {
+    sigSheet = ss.insertSheet(sigSheetName);
+    sigSheet.hideSheet();
+  }
+  const values = [['sheetName', 'rowIndex', 'ttdTerimaSerah', 'ttdTerimaTerima', 'ttdKembaliSerah', 'ttdKembaliTerima']];
+  (rows || []).forEach(function(r, i) {
+    if (r.ttdTerimaSerah || r.ttdTerimaTerima || r.ttdKembaliSerah || r.ttdKembaliTerima) {
+      values.push([
+        targetSheetName || '',
+        i,
+        r.ttdTerimaSerah || '',
+        r.ttdTerimaTerima || '',
+        r.ttdKembaliSerah || '',
+        r.ttdKembaliTerima || ''
+      ]);
+    }
+  });
+  sigSheet.clearContents();
+  if (sigSheet.getMaxRows() < values.length + 5) {
+    sigSheet.insertRowsAfter(sigSheet.getMaxRows(), values.length + 5 - sigSheet.getMaxRows());
+  }
+  sigSheet.getRange(1, 1, values.length, 6).setValues(values);
+}
+
+function readSignaturesMap(ss, targetSheetName) {
+  const map = {};
+  const sigSheet = ss.getSheetByName('_TTD_DATA');
+  if (!sigSheet) return map;
+  const lastRow = sigSheet.getLastRow();
+  if (lastRow < 2) return map;
+  const vals = sigSheet.getRange(2, 1, lastRow - 1, 6).getValues();
+  vals.forEach(function(r) {
+    const sName = String(r[0] || '');
+    if (targetSheetName && sName && sName !== targetSheetName) return;
+    const idx = Number(r[1]);
+    if (!isNaN(idx)) {
+      map[idx] = {
+        ttdTerimaSerah: String(r[2] || ''),
+        ttdTerimaTerima: String(r[3] || ''),
+        ttdKembaliSerah: String(r[4] || ''),
+        ttdKembaliTerima: String(r[5] || '')
+      };
+    }
+  });
+  return map;
+}
+
+function formatCellDateYMD(val, tz) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, tz || Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, tz || Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  }
+  return str;
+}
+
 function doGet(e) {
   try {
     const props = PropertiesService.getScriptProperties();
@@ -108,32 +175,35 @@ function doGet(e) {
     const sheet = p.sheetName
       ? (ss.getSheetByName(p.sheetName) || ss.getSheets()[0])
       : ss.getSheets()[0];
+    const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
+    const sigMap = readSignaturesMap(ss, sheet.getName());
     const lastRow = sheet.getLastRow();
     const mainTitle = lastRow >= 1 ? String(sheet.getRange(1, 1).getValue() || '') : '';
     const subTitle = lastRow >= 2 ? String(sheet.getRange(2, 1).getValue() || '') : '';
     const rows = [];
     if (lastRow >= 6) {
       const vals = sheet.getRange(6, 1, lastRow - 5, 13).getValues();
-      vals.forEach(function(r) {
+      vals.forEach(function(r, idx) {
         const jenis = String(r[1] || '').trim();
         const hasAny = r.some(function(c) { return String(c || '').trim() !== ''; });
         if (!hasAny) return;
+        const sigs = sigMap[idx] || {};
         rows.push({
           jenis: jenis || String(r[1] || ''),
-          tglDiminta: String(r[2] || ''),
+          tglDiminta: formatCellDateYMD(r[2], tz),
           jmlDiminta: String(r[3] || ''),
-          tglTerima: String(r[4] || ''),
+          tglTerima: formatCellDateYMD(r[4], tz),
           jmlTerima: String(r[5] || ''),
           namaTerimaSerah: String(r[6] || ''),
-          ttdTerimaSerah: '',
+          ttdTerimaSerah: sigs.ttdTerimaSerah || '',
           namaTerimaTerima: String(r[7] || ''),
-          ttdTerimaTerima: '',
-          tglKembali: String(r[8] || ''),
+          ttdTerimaTerima: sigs.ttdTerimaTerima || '',
+          tglKembali: formatCellDateYMD(r[8], tz),
           jmlKembali: String(r[9] || ''),
           namaKembaliSerah: String(r[10] || ''),
-          ttdKembaliSerah: '',
+          ttdKembaliSerah: sigs.ttdKembaliSerah || '',
           namaKembaliTerima: String(r[11] || ''),
-          ttdKembaliTerima: '',
+          ttdKembaliTerima: sigs.ttdKembaliTerima || '',
           ket: String(r[12] || '')
         });
       });
@@ -690,7 +760,22 @@ async function pullFromGoogleSheets() {
       if (data && data.mainTitle) document.getElementById('docMainTitle').value = data.mainTitle;
       if (data && data.subTitle) document.getElementById('docSubTitle').value = data.subTitle;
       const pulled = Array.isArray(data.rows) ? data.rows : [];
-      rows = pulled.length ? pulled : [createBlankRow()];
+      const prevRows = Array.isArray(rows) ? rows : [];
+      rows = pulled.length
+        ? pulled.map((r, i) => {
+            const localMatch = prevRows[i] || prevRows.find(p => p && p.jenis && p.jenis === r.jenis) || {};
+            return {
+              ...r,
+              tglDiminta: normalizeDateInput(r.tglDiminta),
+              tglTerima: normalizeDateInput(r.tglTerima),
+              tglKembali: normalizeDateInput(r.tglKembali),
+              ttdTerimaSerah: r.ttdTerimaSerah || localMatch.ttdTerimaSerah || '',
+              ttdTerimaTerima: r.ttdTerimaTerima || localMatch.ttdTerimaTerima || '',
+              ttdKembaliSerah: r.ttdKembaliSerah || localMatch.ttdKembaliSerah || '',
+              ttdKembaliTerima: r.ttdKembaliTerima || localMatch.ttdKembaliTerima || ''
+            };
+          })
+        : [createBlankRow()];
       saveState(false);
       renderTable();
       setSyncStatus('Data tersinkron dari Google Sheet', 'ok');
@@ -720,24 +805,27 @@ async function pullFromGoogleSheets() {
 
     const pulled = values
       .filter(r => Array.isArray(r) && r.some(cell => String(cell || '').trim() !== ''))
-      .map(r => ({
-        jenis: String(r[1] || ''),
-        tglDiminta: String(r[2] || ''),
-        jmlDiminta: String(r[3] || ''),
-        tglTerima: String(r[4] || ''),
-        jmlTerima: String(r[5] || ''),
-        namaTerimaSerah: String(r[6] || ''),
-        ttdTerimaSerah: '',
-        namaTerimaTerima: String(r[7] || ''),
-        ttdTerimaTerima: '',
-        tglKembali: String(r[8] || ''),
-        jmlKembali: String(r[9] || ''),
-        namaKembaliSerah: String(r[10] || ''),
-        ttdKembaliSerah: '',
-        namaKembaliTerima: String(r[11] || ''),
-        ttdKembaliTerima: '',
-        ket: String(r[12] || '')
-      }));
+      .map((r, i) => {
+        const localMatch = rows[i] || {};
+        return {
+          jenis: String(r[1] || ''),
+          tglDiminta: normalizeDateInput(r[2]),
+          jmlDiminta: String(r[3] || ''),
+          tglTerima: normalizeDateInput(r[4]),
+          jmlTerima: String(r[5] || ''),
+          namaTerimaSerah: String(r[6] || ''),
+          ttdTerimaSerah: localMatch.ttdTerimaSerah || '',
+          namaTerimaTerima: String(r[7] || ''),
+          ttdTerimaTerima: localMatch.ttdTerimaTerima || '',
+          tglKembali: normalizeDateInput(r[8]),
+          jmlKembali: String(r[9] || ''),
+          namaKembaliSerah: String(r[10] || ''),
+          ttdKembaliSerah: localMatch.ttdKembaliSerah || '',
+          namaKembaliTerima: String(r[11] || ''),
+          ttdKembaliTerima: localMatch.ttdKembaliTerima || '',
+          ket: String(r[12] || '')
+        };
+      });
 
     rows = pulled.length ? pulled : [createBlankRow()];
     saveState(false);
@@ -1456,6 +1544,26 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function normalizeDateInput(val) {
+  if (!val) return '';
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return '';
+}
+
 function renderSigCell(index, nameField, sigField, label) {
   const name = rows[index][nameField];
   const sig = rows[index][sigField];
@@ -1483,13 +1591,13 @@ function renderTable() {
     tr.innerHTML = `
       <td class="text-center font-semibold text-slate-600">${idx + 1}</td>
       <td><input type="text" class="cell-input font-medium" value="${escapeHtml(r.jenis)}" oninput="updateField(${idx}, 'jenis', this.value)" /></td>
-      <td><input type="date" class="cell-input text-center" value="${escapeHtml(r.tglDiminta)}" oninput="updateField(${idx}, 'tglDiminta', this.value)" /></td>
+      <td><input type="date" class="cell-input text-center" value="${escapeHtml(normalizeDateInput(r.tglDiminta))}" oninput="updateField(${idx}, 'tglDiminta', this.value)" /></td>
       <td><input type="number" class="cell-input text-center" value="${escapeHtml(r.jmlDiminta)}" oninput="updateField(${idx}, 'jmlDiminta', this.value)" /></td>
-      <td><input type="date" class="cell-input text-center" value="${escapeHtml(r.tglTerima)}" oninput="updateField(${idx}, 'tglTerima', this.value)" /></td>
+      <td><input type="date" class="cell-input text-center" value="${escapeHtml(normalizeDateInput(r.tglTerima))}" oninput="updateField(${idx}, 'tglTerima', this.value)" /></td>
       <td><input type="number" class="cell-input text-center" value="${escapeHtml(r.jmlTerima)}" oninput="updateField(${idx}, 'jmlTerima', this.value)" /></td>
       <td>${renderSigCell(idx, 'namaTerimaSerah', 'ttdTerimaSerah', 'Diterima - Menyerahkan')}</td>
       <td>${renderSigCell(idx, 'namaTerimaTerima', 'ttdTerimaTerima', 'Diterima - Menerima')}</td>
-      <td><input type="date" class="cell-input text-center" value="${escapeHtml(r.tglKembali)}" oninput="updateField(${idx}, 'tglKembali', this.value)" /></td>
+      <td><input type="date" class="cell-input text-center" value="${escapeHtml(normalizeDateInput(r.tglKembali))}" oninput="updateField(${idx}, 'tglKembali', this.value)" /></td>
       <td><input type="number" class="cell-input text-center" value="${escapeHtml(r.jmlKembali)}" oninput="updateField(${idx}, 'jmlKembali', this.value)" /></td>
       <td>${renderSigCell(idx, 'namaKembaliSerah', 'ttdKembaliSerah', 'Dikembalikan - Menyerahkan')}</td>
       <td>${renderSigCell(idx, 'namaKembaliTerima', 'ttdKembaliTerima', 'Dikembalikan - Menerima')}</td>
