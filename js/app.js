@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'bpr_luwuk_tanda_terima_v5';
 const CONFIG_KEY = 'bpr_luwuk_google_config_v5';
-const DEFAULT_SPREADSHEET_ID = '1D0Yz-xmsajWixhUMbf7Iukl3N2KvJjCEWlJ3qJcimss';
+const DEFAULT_SPREADSHEET_ID = '';
 
 const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
   try {
@@ -8,22 +8,34 @@ const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
       ? e.postData.contents
       : ((e && e.parameter && e.parameter.payload) ? e.parameter.payload : '{}');
     const data = JSON.parse(raw || '{}');
-    const action = data.action || 'sync_sheet';
     const props = PropertiesService.getScriptProperties();
 
     let ss = null;
     const targetSheetId = (data.spreadsheetId && data.spreadsheetId !== 'AUTO_CREATE')
       ? data.spreadsheetId
-      : (props.getProperty('AUTO_SPREADSHEET_ID') || '${DEFAULT_SPREADSHEET_ID}');
-    if (!targetSheetId) {
-      return jsonOut({ ok: false, error: 'Spreadsheet ID belum diatur. Fitur buat spreadsheet baru dimatikan.' });
+      : (props.getProperty('AUTO_SPREADSHEET_ID') || '');
+
+    if (targetSheetId) {
+      ss = SpreadsheetApp.openById(targetSheetId);
+      props.setProperty('AUTO_SPREADSHEET_ID', ss.getId());
+    } else {
+      ss = SpreadsheetApp.getActiveSpreadsheet();
+      if (!ss) {
+        const title = data.spreadsheetTitle || ((data.mainTitle || 'Tanda Terima Berkas') + ' - ' + (data.subTitle || 'BPR Modern Expres Cabang Luwuk'));
+        ss = SpreadsheetApp.create(title);
+      }
+      props.setProperty('AUTO_SPREADSHEET_ID', ss.getId());
     }
-    ss = SpreadsheetApp.openById(targetSheetId);
 
     const targetFolder = getTargetDriveFolder(data.folderId, data.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk');
     if (targetFolder) {
       ensureFileInFolder(ss.getId(), targetFolder);
     }
+
+    let ownerEmail = '';
+    try {
+      ownerEmail = Session.getEffectiveUser().getEmail() || Session.getActiveUser().getEmail() || '';
+    } catch (_) {}
 
     const sheet = data.sheetName
       ? (ss.getSheetByName(data.sheetName) || ss.insertSheet(data.sheetName))
@@ -44,10 +56,12 @@ const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
 
     return jsonOut({
       ok: true,
+      ownerEmail: ownerEmail,
       spreadsheetId: ss.getId(),
       spreadsheetUrl: ss.getUrl(),
       sheetName: sheet.getName(),
       folderId: targetFolder ? targetFolder.getId() : '',
+      folderName: targetFolder ? targetFolder.getName() : (data.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk'),
       folderUrl: targetFolder ? targetFolder.getUrl() : ''
     });
   } catch (err) {
@@ -170,10 +184,15 @@ function doGet(e) {
     const props = PropertiesService.getScriptProperties();
     const p = (e && e.parameter) ? e.parameter : {};
     const sheetId = p.sheetId || props.getProperty('AUTO_SPREADSHEET_ID') || '';
-    if (!sheetId) {
+    let ss = sheetId ? SpreadsheetApp.openById(sheetId) : SpreadsheetApp.getActiveSpreadsheet();
+    if (!ss) {
       return jsonOut({ ok: true, rows: [], hasSpreadsheet: false });
     }
-    const ss = SpreadsheetApp.openById(sheetId);
+    const targetFolder = getTargetDriveFolder(p.folderId || '', p.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk');
+    let ownerEmail = '';
+    try {
+      ownerEmail = Session.getEffectiveUser().getEmail() || Session.getActiveUser().getEmail() || '';
+    } catch (_) {}
     const sheet = p.sheetName
       ? (ss.getSheetByName(p.sheetName) || ss.getSheets()[0])
       : ss.getSheets()[0];
@@ -212,9 +231,13 @@ function doGet(e) {
     }
     return jsonOut({
       ok: true,
+      ownerEmail: ownerEmail,
       spreadsheetId: ss.getId(),
       spreadsheetUrl: ss.getUrl(),
       sheetName: sheet.getName(),
+      folderId: targetFolder ? targetFolder.getId() : '',
+      folderName: targetFolder ? targetFolder.getName() : (p.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk'),
+      folderUrl: targetFolder ? targetFolder.getUrl() : '',
       mainTitle: mainTitle,
       subTitle: subTitle,
       rows: rows
@@ -269,9 +292,12 @@ let googleConfig = {
   clientId: '',
   webhookUrl: '',
   accessTokenSecret: '',
+  connectedEmail: '',
   spreadsheetId: DEFAULT_SPREADSHEET_ID,
+  spreadsheetUrl: '',
   sheetName: '',
   folderId: '',
+  folderUrl: '',
   rootFolderName: 'Tanda Terima Berkas - BPR Luwuk',
   autoOrganize: true,
   autoSync: true
@@ -402,24 +428,75 @@ function copyShareableDeviceLink() {
   }
 }
 
+function handleOpenWorksheetClick(event) {
+  const id = (googleConfig.spreadsheetId || '').trim();
+  const savedUrl = (googleConfig.spreadsheetUrl || '').trim();
+  if ((savedUrl && savedUrl.startsWith('https://docs.google.com/spreadsheets/')) || (id && id !== 'AUTO_CREATE')) {
+    return true;
+  }
+  if (event && typeof event.preventDefault === 'function') {
+    event.preventDefault();
+  }
+  openGoogleSettings();
+  showToast('Spreadsheet ID belum diatur. Tempelkan Spreadsheet ID Google Sheets Anda lalu klik Simpan.', 'warn');
+  return false;
+}
+
 function updateSheetHeaderUI() {
-  const id = googleConfig.spreadsheetId || '';
+  const id = (googleConfig.spreadsheetId || '').trim();
+  const savedUrl = (googleConfig.spreadsheetUrl || '').trim();
+  const email = (googleConfig.connectedEmail || '').trim();
+  const folderId = (googleConfig.folderId || '').trim();
+  const folderUrl = (googleConfig.folderUrl || '').trim();
+  const folderName = (googleConfig.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk').trim();
+
   const infoEl = document.getElementById('activeSheetInfo');
   const linkEl = document.getElementById('openSheetLink');
   const connectBtn = document.getElementById('btnConnectGoogle');
+  const accountEl = document.getElementById('connectedAccountInfo');
+  const driveLinkEl = document.getElementById('openDriveFolderLink');
+
+  if (accountEl) {
+    if (email) {
+      accountEl.textContent = `Akun: ${email}`;
+      accountEl.className = 'inline-flex items-center gap-1 px-2 py-0.5 md:px-2.5 md:py-1 rounded-full bg-slate-800/80 text-emerald-300 border border-emerald-700/60 font-medium truncate max-w-[260px]';
+    } else if (googleConfig.webhookUrl) {
+      accountEl.textContent = 'Akun: Web App Aktif (Sinkron untuk cek email)';
+      accountEl.className = 'inline-flex items-center gap-1 px-2 py-0.5 md:px-2.5 md:py-1 rounded-full bg-slate-800/80 text-amber-300 border border-slate-700/80 font-medium truncate max-w-[260px]';
+    } else {
+      accountEl.textContent = 'Akun: Belum Terhubung';
+      accountEl.className = 'inline-flex items-center gap-1 px-2 py-0.5 md:px-2.5 md:py-1 rounded-full bg-slate-800/80 text-slate-400 border border-slate-700/80 font-medium truncate max-w-[260px]';
+    }
+  }
+
+  if (driveLinkEl) {
+    driveLinkEl.textContent = `Drive: ${folderName}`;
+    if (folderUrl && folderUrl.startsWith('https://drive.google.com/')) {
+      driveLinkEl.href = folderUrl;
+    } else if (folderId) {
+      driveLinkEl.href = `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}`;
+    } else {
+      driveLinkEl.href = 'https://drive.google.com/drive/my-drive';
+    }
+  }
+
   if (infoEl) {
     infoEl.textContent = id
       ? `Sheet ID: ${id}${googleConfig.sheetName ? ` (${googleConfig.sheetName})` : ''}`
-      : 'Sheet ID: Auto-Buat Saat Sinkron';
+      : 'Sheet ID: Belum Diatur';
   }
   if (linkEl) {
-    linkEl.href = id
-      ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`
-      : 'https://docs.google.com/spreadsheets/u/0/';
+    if (savedUrl && savedUrl.startsWith('https://docs.google.com/spreadsheets/')) {
+      linkEl.href = savedUrl;
+    } else if (id && id !== 'AUTO_CREATE') {
+      linkEl.href = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`;
+    } else {
+      linkEl.href = 'https://docs.google.com/spreadsheets/u/0/';
+    }
   }
   if (connectBtn) {
     if (oauthToken) {
-      connectBtn.textContent = 'Akun Google Terhubung';
+      connectBtn.textContent = email ? `Terhubung (${email})` : 'Akun Google Terhubung';
       connectBtn.className = 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-semibold px-2 py-0.5 md:px-2.5 md:py-1 rounded transition';
     } else {
       connectBtn.textContent = 'Hubungkan Akun Google';
@@ -502,10 +579,14 @@ function closeGoogleSettings() {
 }
 
 function saveGoogleSettings(andConnect = false) {
+  const prevSheetId = googleConfig.spreadsheetId;
   googleConfig.webhookUrl = document.getElementById('cfgWebhookUrl').value.trim();
   googleConfig.accessTokenSecret = document.getElementById('cfgAccessToken').value.trim();
   googleConfig.clientId = document.getElementById('cfgClientId').value.trim();
   googleConfig.spreadsheetId = document.getElementById('cfgSpreadsheetId').value.trim();
+  if (googleConfig.spreadsheetId !== prevSheetId) {
+    googleConfig.spreadsheetUrl = '';
+  }
   googleConfig.sheetName = document.getElementById('cfgSheetName').value.trim();
   googleConfig.rootFolderName = document.getElementById('cfgRootFolderName').value.trim() || 'Tanda Terima Berkas - BPR Luwuk';
   googleConfig.folderId = document.getElementById('cfgFolderId').value.trim();
@@ -548,13 +629,25 @@ function ensureTokenClient() {
   try {
     tokenClient = window.google.accounts.oauth2.initTokenClient({
       client_id: googleConfig.clientId,
-      scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file',
-      callback: (resp) => {
+      scope: 'https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email',
+      callback: async (resp) => {
         if (resp && resp.access_token) {
           oauthToken = resp.access_token;
+          try {
+            const profileRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+              headers: { Authorization: `Bearer ${oauthToken}` }
+            });
+            if (profileRes.ok) {
+              const profile = await profileRes.json();
+              if (profile && profile.email) {
+                googleConfig.connectedEmail = profile.email;
+                saveGoogleConfigStorage();
+              }
+            }
+          } catch (_) {}
           updateSheetHeaderUI();
           setSyncStatus('Terhubung ke Akun Google', 'ok');
-          showToast('Akun Google berhasil terhubung!');
+          showToast(googleConfig.connectedEmail ? `Terhubung sebagai ${googleConfig.connectedEmail}` : 'Akun Google berhasil terhubung!');
           if (typeof pendingAuthCallback === 'function') {
             const cb = pendingAuthCallback;
             pendingAuthCallback = null;
@@ -646,7 +739,7 @@ function buildSheetValues() {
 async function syncViaOAuth() {
   const spreadsheetId = googleConfig.spreadsheetId || DEFAULT_SPREADSHEET_ID;
   if (!spreadsheetId) {
-    throw new Error('Spreadsheet ID belum diisi. Fitur buat spreadsheet baru dimatikan.');
+    throw new Error('Spreadsheet ID belum diisi. Silakan isi Spreadsheet ID Google Sheets Anda di Pengaturan.');
   }
 
   const sheetName = googleConfig.sheetName || 'Tanda Terima';
@@ -698,12 +791,23 @@ async function flushSyncQueue(isSilent = true) {
       }
       if (res && res.spreadsheetId && res.spreadsheetId !== googleConfig.spreadsheetId) {
         googleConfig.spreadsheetId = res.spreadsheetId;
-        saveGoogleConfigStorage();
       }
-      if (res && res.folderId && !googleConfig.folderId) {
+      if (res && res.spreadsheetUrl) {
+        googleConfig.spreadsheetUrl = res.spreadsheetUrl;
+      }
+      if (res && res.ownerEmail) {
+        googleConfig.connectedEmail = res.ownerEmail;
+      }
+      if (res && res.folderId) {
         googleConfig.folderId = res.folderId;
-        saveGoogleConfigStorage();
       }
+      if (res && res.folderName) {
+        googleConfig.rootFolderName = res.folderName;
+      }
+      if (res && res.folderUrl) {
+        googleConfig.folderUrl = res.folderUrl;
+      }
+      saveGoogleConfigStorage();
       const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       setSyncStatus(`Tersinkron (${jam})`, 'ok');
       if (!isSilent) showToast('Data berhasil disinkronkan ke Google Sheets!');
@@ -770,8 +874,23 @@ async function pullFromGoogleSheets() {
       if (data && data.ok === false) throw new Error(data.error || 'Gagal memuat data');
       if (data && data.spreadsheetId && !googleConfig.spreadsheetId) {
         googleConfig.spreadsheetId = data.spreadsheetId;
-        saveGoogleConfigStorage();
       }
+      if (data && data.spreadsheetUrl) {
+        googleConfig.spreadsheetUrl = data.spreadsheetUrl;
+      }
+      if (data && data.ownerEmail) {
+        googleConfig.connectedEmail = data.ownerEmail;
+      }
+      if (data && data.folderId) {
+        googleConfig.folderId = data.folderId;
+      }
+      if (data && data.folderName) {
+        googleConfig.rootFolderName = data.folderName;
+      }
+      if (data && data.folderUrl) {
+        googleConfig.folderUrl = data.folderUrl;
+      }
+      saveGoogleConfigStorage();
       if (data && data.mainTitle) document.getElementById('docMainTitle').value = data.mainTitle;
       if (data && data.subTitle) document.getElementById('docSubTitle').value = data.subTitle;
       const pulled = Array.isArray(data.rows) ? data.rows : [];
@@ -820,6 +939,9 @@ async function pullFromGoogleSheets() {
     setSyncStatus('Menarik data dari Google Sheets...', 'syncing');
     const sheetName = googleConfig.sheetName || 'Sheet1';
     const spreadsheetId = googleConfig.spreadsheetId || DEFAULT_SPREADSHEET_ID;
+    if (!spreadsheetId) {
+      throw new Error('Spreadsheet ID belum diisi.');
+    }
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${sheetName}!A6:M`)}`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${oauthToken}` } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -862,7 +984,7 @@ async function pullFromGoogleSheets() {
 }
 
 async function createSpreadsheetInDrive() {
-  showToast('Fitur buat spreadsheet baru telah dimatikan. Aplikasi menggunakan Spreadsheet yang sudah terhubung.', 'warn');
+  showToast('Fitur buat spreadsheet baru telah dimatikan. Aplikasi menggunakan Spreadsheet yang Anda hubungkan.', 'warn');
 }
 
 async function backupToGoogleDrive() {
@@ -1057,9 +1179,7 @@ function sendViaHiddenForm(url, payloadObj) {
               }
             }
           }
-        } catch (_) {
-          // Akses lintas-origin setelah redirect Apps Script normal; lanjutkan sebagai terkirim
-        }
+        } catch (_) {}
         setTimeout(() => finishOk('form_post_loaded'), 500);
       }, { once: true });
 
