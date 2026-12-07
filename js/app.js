@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'bpr_luwuk_tanda_terima_v5';
 const CONFIG_KEY = 'bpr_luwuk_google_config_v5';
-const DEFAULT_SPREADSHEET_ID = '';
+const DEFAULT_SPREADSHEET_ID = '1D0Yz-xmsajWixhUMbf7Iukl3N2KvJjCEWlJ3qJcimss';
 
 const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
   try {
@@ -11,43 +11,18 @@ const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
     const action = data.action || 'sync_sheet';
     const props = PropertiesService.getScriptProperties();
 
-    const expectedToken = props.getProperty('SCRIPT_TOKEN') || '';
-    if (expectedToken && String(data.token || '') !== expectedToken) {
-      return jsonOut({ ok: false, error: 'Token akses tidak valid.' });
+    let ss = null;
+    if (data.spreadsheetId && data.spreadsheetId !== 'AUTO_CREATE') {
+      ss = SpreadsheetApp.openById(data.spreadsheetId);
+    } else if (props.getProperty('AUTO_SPREADSHEET_ID')) {
+      ss = SpreadsheetApp.openById(props.getProperty('AUTO_SPREADSHEET_ID'));
     }
 
-    let ss = null;
-    const lockedId = props.getProperty('LOCKED_SPREADSHEET_ID') || props.getProperty('AUTO_SPREADSHEET_ID') || '';
-    const requestedId = (data.spreadsheetId && data.spreadsheetId !== 'AUTO_CREATE') ? data.spreadsheetId : '';
-
-    if (lockedId) {
-      ss = SpreadsheetApp.openById(lockedId);
-    } else if (requestedId) {
-      ss = SpreadsheetApp.openById(requestedId);
-      props.setProperty('LOCKED_SPREADSHEET_ID', ss.getId());
-    } else if (action === 'create_spreadsheet') {
+    if (action === 'create_spreadsheet' || !ss) {
       const title = data.spreadsheetTitle || ((data.mainTitle || 'Tanda Terima Berkas') + ' - ' + (data.subTitle || 'BPR Modern Expres Cabang Luwuk'));
       ss = SpreadsheetApp.create(title);
-      props.setProperty('LOCKED_SPREADSHEET_ID', ss.getId());
-    } else {
-      ss = SpreadsheetApp.getActiveSpreadsheet();
-      if (!ss) {
-        return jsonOut({ ok: false, error: 'Worksheet belum dibuat. Klik tombol + Buat Spreadsheet Baru terlebih dahulu.' });
-      }
-      props.setProperty('LOCKED_SPREADSHEET_ID', ss.getId());
+      props.setProperty('AUTO_SPREADSHEET_ID', ss.getId());
     }
-
-    const savedFolderId = data.folderId || props.getProperty('LOCKED_FOLDER_ID') || '';
-    const targetFolder = getTargetDriveFolder(savedFolderId, data.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk');
-    if (targetFolder) {
-      props.setProperty('LOCKED_FOLDER_ID', targetFolder.getId());
-      ensureFileInFolder(ss.getId(), targetFolder);
-    }
-
-    let ownerEmail = '';
-    try {
-      ownerEmail = Session.getEffectiveUser().getEmail() || Session.getActiveUser().getEmail() || '';
-    } catch (_) {}
 
     const sheet = data.sheetName
       ? (ss.getSheetByName(data.sheetName) || ss.insertSheet(data.sheetName))
@@ -56,16 +31,22 @@ const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
     writeRowsToSheet(sheet, data.mainTitle, data.subTitle, data.rows || []);
     writeSignaturesSheet(ss, sheet.getName(), data.rows || []);
 
+    if (data.saveDriveBackup) {
+      const rootFolder = getOrCreateFolder(null, data.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk');
+      const jsonFolder = getOrCreateFolder(rootFolder, 'Backup-JSON');
+      const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd_HH-mm-ss');
+      jsonFolder.createFile('backup-' + stamp + '.json', JSON.stringify({
+        mainTitle: data.mainTitle,
+        subTitle: data.subTitle,
+        rows: data.rows || []
+      }, null, 2), MimeType.PLAIN_TEXT);
+    }
+
     return jsonOut({
       ok: true,
-      locked: true,
-      ownerEmail: ownerEmail,
       spreadsheetId: ss.getId(),
       spreadsheetUrl: ss.getUrl(),
-      sheetName: sheet.getName(),
-      folderId: targetFolder ? targetFolder.getId() : '',
-      folderName: targetFolder ? targetFolder.getName() : (data.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk'),
-      folderUrl: targetFolder ? targetFolder.getUrl() : ''
+      sheetName: sheet.getName()
     });
   } catch (err) {
     return jsonOut({ ok: false, error: err.message });
@@ -89,8 +70,7 @@ function writeRowsToSheet(sheet, mainTitle, subTitle, rows) {
     pad13(['No', 'JENIS DOKUMEN', 'TGL DIMINTA', 'JML DOKUMEN', 'DITERIMA', '', '', '', 'DIKEMBALIKAN', '', '', '', 'KET']),
     pad13(['', '', '', '', 'TGL', 'JML', 'MENYERAHKAN (NAMA & TTD)', 'MENERIMA (NAMA & TTD)', 'TGL', 'JML', 'MENYERAHKAN (NAMA & TTD)', 'MENERIMA (NAMA & TTD)', ''])
   ];
-  const list = Array.isArray(rows) ? rows : [];
-  list.forEach(function(r, i) {
+  (rows || []).forEach(function(r, i) {
     values.push(pad13([
       i + 1,
       r.jenis || '',
@@ -107,9 +87,6 @@ function writeRowsToSheet(sheet, mainTitle, subTitle, rows) {
       r.ket || ''
     ]));
   });
-  while (values.length < 10) {
-    values.push(pad13([values.length - 4, '', '', '', '', '', '', '', '', '', '', '', '']));
-  }
   sheet.clearContents();
   if (sheet.getMaxRows() < values.length + 10) {
     sheet.insertRowsAfter(sheet.getMaxRows(), values.length + 10 - sheet.getMaxRows());
@@ -118,41 +95,6 @@ function writeRowsToSheet(sheet, mainTitle, subTitle, rows) {
     sheet.insertColumnsAfter(sheet.getMaxColumns(), COLS - sheet.getMaxColumns());
   }
   sheet.getRange(1, 1, values.length, COLS).setValues(values);
-  sheet.getRange(6, 3, Math.max(1, values.length - 5), 1).setNumberFormat('@');
-  sheet.getRange(6, 5, Math.max(1, values.length - 5), 1).setNumberFormat('@');
-  sheet.getRange(6, 9, Math.max(1, values.length - 5), 1).setNumberFormat('@');
-  formatTableLayout(sheet, values.length);
-}
-
-function formatTableLayout(sheet, totalRows) {
-  try {
-    sheet.getRange('A1:M1').merge().setFontWeight('bold').setFontSize(12).setHorizontalAlignment('center').setVerticalAlignment('middle');
-    sheet.getRange('A2:M2').merge().setFontWeight('bold').setFontSize(11).setHorizontalAlignment('center').setVerticalAlignment('middle');
-    sheet.getRange('A4:A5').merge();
-    sheet.getRange('B4:B5').merge();
-    sheet.getRange('C4:C5').merge();
-    sheet.getRange('D4:D5').merge();
-    sheet.getRange('E4:H4').merge().setBackground('#dbeafe');
-    sheet.getRange('I4:L4').merge().setBackground('#d1fae5');
-    sheet.getRange('M4:M5').merge();
-
-    const headerRange = sheet.getRange(4, 1, 2, 13);
-    headerRange.setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle').setWrap(true);
-    sheet.getRange('A4:D5').setBackground('#e2e8f0');
-    sheet.getRange('E5:H5').setBackground('#eff6ff');
-    sheet.getRange('I5:L5').setBackground('#ecfdf5');
-    sheet.getRange('M4:M5').setBackground('#e2e8f0');
-
-    const tableRange = sheet.getRange(4, 1, Math.max(2, totalRows - 3), 13);
-    tableRange.setBorder(true, true, true, true, true, true, '#64748b', SpreadsheetApp.BorderStyle.SOLID);
-    tableRange.setVerticalAlignment('middle').setWrap(true);
-    sheet.getRange(6, 1, Math.max(1, totalRows - 5), 1).setHorizontalAlignment('center');
-
-    const widths = [45, 240, 105, 80, 100, 70, 175, 175, 100, 70, 175, 175, 150];
-    widths.forEach(function(w, idx) {
-      sheet.setColumnWidth(idx + 1, w);
-    });
-  } catch (_) {}
 }
 
 function writeSignaturesSheet(ss, targetSheetName, rows) {
@@ -160,20 +102,14 @@ function writeSignaturesSheet(ss, targetSheetName, rows) {
   let sigSheet = ss.getSheetByName(sigSheetName);
   if (!sigSheet) {
     sigSheet = ss.insertSheet(sigSheetName);
-    try { sigSheet.hideSheet(); } catch (_) {}
+    sigSheet.hideSheet();
   }
-  const existing = sigSheet.getDataRange().getValues();
-  const kept = [['SHEET_NAME', 'ROW_INDEX', 'TTD_TERIMA_SERAH', 'TTD_TERIMA_TERIMA', 'TTD_KEMBALI_SERAH', 'TTD_KEMBALI_TERIMA']];
-  for (let i = 1; i < existing.length; i++) {
-    if (String(existing[i][0] || '') !== String(targetSheetName || '')) {
-      kept.push(existing[i]);
-    }
-  }
-  (rows || []).forEach(function(r, idx) {
+  const values = [['sheetName', 'rowIndex', 'ttdTerimaSerah', 'ttdTerimaTerima', 'ttdKembaliSerah', 'ttdKembaliTerima']];
+  (rows || []).forEach(function(r, i) {
     if (r.ttdTerimaSerah || r.ttdTerimaTerima || r.ttdKembaliSerah || r.ttdKembaliTerima) {
-      kept.push([
+      values.push([
         targetSheetName || '',
-        idx,
+        i,
         r.ttdTerimaSerah || '',
         r.ttdTerimaTerima || '',
         r.ttdKembaliSerah || '',
@@ -182,77 +118,87 @@ function writeSignaturesSheet(ss, targetSheetName, rows) {
     }
   });
   sigSheet.clearContents();
-  if (sigSheet.getMaxRows() < kept.length + 5) {
-    sigSheet.insertRowsAfter(sigSheet.getMaxRows(), kept.length + 5 - sigSheet.getMaxRows());
+  if (sigSheet.getMaxRows() < values.length + 5) {
+    sigSheet.insertRowsAfter(sigSheet.getMaxRows(), values.length + 5 - sigSheet.getMaxRows());
   }
-  sigSheet.getRange(1, 1, kept.length, 6).setValues(kept);
+  sigSheet.getRange(1, 1, values.length, 6).setValues(values);
 }
 
 function readSignaturesMap(ss, targetSheetName) {
   const map = {};
   const sigSheet = ss.getSheetByName('_TTD_DATA');
   if (!sigSheet) return map;
-  const data = sigSheet.getDataRange().getValues();
-  for (let i = 1; i < data.length; i++) {
-    if (String(data[i][0] || '') === String(targetSheetName || '')) {
-      const rowIdx = Number(data[i][1]);
-      map[rowIdx] = {
-        ttdTerimaSerah: String(data[i][2] || ''),
-        ttdTerimaTerima: String(data[i][3] || ''),
-        ttdKembaliSerah: String(data[i][4] || ''),
-        ttdKembaliTerima: String(data[i][5] || '')
+  const lastRow = sigSheet.getLastRow();
+  if (lastRow < 2) return map;
+  const vals = sigSheet.getRange(2, 1, lastRow - 1, 6).getValues();
+  vals.forEach(function(r) {
+    const sName = String(r[0] || '');
+    if (targetSheetName && sName && sName !== targetSheetName) return;
+    const idx = Number(r[1]);
+    if (!isNaN(idx)) {
+      map[idx] = {
+        ttdTerimaSerah: String(r[2] || ''),
+        ttdTerimaTerima: String(r[3] || ''),
+        ttdKembaliSerah: String(r[4] || ''),
+        ttdKembaliTerima: String(r[5] || '')
       };
     }
-  }
+  });
   return map;
 }
 
-function formatCellDateYMD(val) {
+function formatCellDateYMD(val, tz) {
   if (!val) return '';
   if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
-    return Utilities.formatDate(val, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    return Utilities.formatDate(val, tz || Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
-  const s = String(val).trim();
-  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;
-  const dmy = s.match(/^(\\d{1,2})[\\/\\-](\\d{1,2})[\\/\\-](\\d{4})$/);
-  if (dmy) {
-    return dmy[3] + '-' + ('0' + dmy[2]).slice(-2) + '-' + ('0' + dmy[1]).slice(-2);
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
   }
-  const parsed = new Date(s);
+  const parsed = new Date(str);
   if (!isNaN(parsed.getTime())) {
-    return Utilities.formatDate(parsed, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+    return Utilities.formatDate(parsed, tz || Session.getScriptTimeZone(), 'yyyy-MM-dd');
   }
-  return s;
+  return str;
 }
 
 function doGet(e) {
   try {
     const props = PropertiesService.getScriptProperties();
     const p = (e && e.parameter) ? e.parameter : {};
-    const sheetId = p.sheetId || props.getProperty('LOCKED_SPREADSHEET_ID') || props.getProperty('AUTO_SPREADSHEET_ID') || '';
-    let ss = sheetId ? SpreadsheetApp.openById(sheetId) : SpreadsheetApp.getActiveSpreadsheet();
-    if (!ss) {
-      return jsonOut({ ok: false, error: 'Worksheet belum dibuat.' });
+    const sheetId = p.sheetId || props.getProperty('AUTO_SPREADSHEET_ID') || '';
+    if (!sheetId) {
+      return jsonOut({ ok: true, rows: [], hasSpreadsheet: false });
     }
-    const sheet = p.sheetName ? (ss.getSheetByName(p.sheetName) || ss.getSheets()[0]) : ss.getSheets()[0];
-    const lastRow = sheet.getLastRow();
+    const ss = SpreadsheetApp.openById(sheetId);
+    const sheet = p.sheetName
+      ? (ss.getSheetByName(p.sheetName) || ss.getSheets()[0])
+      : ss.getSheets()[0];
+    const tz = ss.getSpreadsheetTimeZone() || Session.getScriptTimeZone();
     const sigMap = readSignaturesMap(ss, sheet.getName());
+    const lastRow = sheet.getLastRow();
+    const mainTitle = lastRow >= 1 ? String(sheet.getRange(1, 1).getValue() || '') : '';
+    const subTitle = lastRow >= 2 ? String(sheet.getRange(2, 1).getValue() || '') : '';
     const rows = [];
     if (lastRow >= 6) {
       const vals = sheet.getRange(6, 1, lastRow - 5, 13).getValues();
       vals.forEach(function(r, idx) {
+        const jenis = String(r[1] || '').trim();
+        const hasAny = r.some(function(c) { return String(c || '').trim() !== ''; });
+        if (!hasAny) return;
         const sigs = sigMap[idx] || {};
         rows.push({
-          jenis: String(r[1] || ''),
-          tglDiminta: formatCellDateYMD(r[2]),
+          jenis: jenis || String(r[1] || ''),
+          tglDiminta: formatCellDateYMD(r[2], tz),
           jmlDiminta: String(r[3] || ''),
-          tglTerima: formatCellDateYMD(r[4]),
+          tglTerima: formatCellDateYMD(r[4], tz),
           jmlTerima: String(r[5] || ''),
           namaTerimaSerah: String(r[6] || ''),
           ttdTerimaSerah: sigs.ttdTerimaSerah || '',
           namaTerimaTerima: String(r[7] || ''),
           ttdTerimaTerima: sigs.ttdTerimaTerima || '',
-          tglKembali: formatCellDateYMD(r[8]),
+          tglKembali: formatCellDateYMD(r[8], tz),
           jmlKembali: String(r[9] || ''),
           namaKembaliSerah: String(r[10] || ''),
           ttdKembaliSerah: sigs.ttdKembaliSerah || '',
@@ -262,41 +208,18 @@ function doGet(e) {
         });
       });
     }
-    const folderId = props.getProperty('LOCKED_FOLDER_ID') || '';
-    let folderUrl = '';
-    if (folderId) {
-      try { folderUrl = DriveApp.getFolderById(folderId).getUrl(); } catch (_) {}
-    }
     return jsonOut({
       ok: true,
       spreadsheetId: ss.getId(),
       spreadsheetUrl: ss.getUrl(),
       sheetName: sheet.getName(),
-      folderId: folderId,
-      folderUrl: folderUrl,
+      mainTitle: mainTitle,
+      subTitle: subTitle,
       rows: rows
     });
   } catch (err) {
     return jsonOut({ ok: false, error: err.message });
   }
-}
-
-function getTargetDriveFolder(folderId, rootFolderName) {
-  if (folderId) {
-    try { return DriveApp.getFolderById(folderId); } catch (_) {}
-  }
-  return getOrCreateFolder(null, rootFolderName || 'Tanda Terima Berkas - BPR Luwuk');
-}
-
-function ensureFileInFolder(fileId, folder) {
-  try {
-    const file = DriveApp.getFileById(fileId);
-    const parents = file.getParents();
-    while (parents.hasNext()) {
-      if (parents.next().getId() === folder.getId()) return;
-    }
-    file.moveTo(folder);
-  } catch (_) {}
 }
 
 function getOrCreateFolder(parent, name) {
@@ -318,14 +241,11 @@ let googleConfig = {
   clientId: '',
   webhookUrl: '',
   accessTokenSecret: '',
-  spreadsheetId: '',
-  spreadsheetUrl: '',
+  spreadsheetId: DEFAULT_SPREADSHEET_ID,
   sheetName: '',
-  sheetLocked: false,
   folderId: '',
-  folderUrl: '',
-  connectedEmail: '',
   rootFolderName: 'Tanda Terima Berkas - BPR Luwuk',
+  autoOrganize: true,
   autoSync: true
 };
 
@@ -338,20 +258,35 @@ let retryTimer = null;
 let isSyncing = false;
 let hasPendingSync = false;
 
-function toggleMobileSyncBar() {
-  const bar = document.getElementById('syncBarDetails');
-  const btn = document.getElementById('btnToggleSyncBar');
-  if (!bar) return;
-  const isHidden = bar.classList.contains('hidden');
-  if (isHidden) {
-    bar.classList.remove('hidden');
-    bar.classList.add('flex');
-    if (btn) btn.textContent = 'Sync ▴';
-  } else {
-    bar.classList.add('hidden');
-    bar.classList.remove('flex');
-    if (btn) btn.textContent = 'Sync ▾';
+function loadGsiScript() {
+  if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+    return Promise.resolve(true);
   }
+  if (gsiReadyPromise) {
+    return gsiReadyPromise;
+  }
+  gsiReadyPromise = new Promise((resolve) => {
+    try {
+      const existing = document.getElementById('gsiScript');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(Boolean(window.google && window.google.accounts && window.google.accounts.oauth2)), { once: true });
+        existing.addEventListener('error', () => resolve(false), { once: true });
+      }
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = () => {
+        resolve(Boolean(window.google && window.google.accounts && window.google.accounts.oauth2));
+      };
+      script.onerror = () => resolve(false);
+      document.head.appendChild(script);
+    } catch (err) {
+      console.warn('Gagal memuat GSI script:', err);
+      resolve(false);
+    }
+  });
+  return gsiReadyPromise;
 }
 
 function showToast(message, type = 'info') {
@@ -374,9 +309,10 @@ function showToast(message, type = 'info') {
 }
 
 function setSyncStatus(text, state = 'idle') {
+  const badge = document.getElementById('syncStatusBadge');
   const dot = document.getElementById('syncDot');
   const label = document.getElementById('syncStatusText');
-  if (!dot || !label) return;
+  if (!badge || !dot || !label) return;
 
   label.textContent = text;
   if (state === 'syncing') {
@@ -390,170 +326,79 @@ function setSyncStatus(text, state = 'idle') {
   }
 }
 
-function handleOpenWorksheetClick(event) {
-  const id = (googleConfig.spreadsheetId || '').trim();
-  if (!id || id === 'AUTO_CREATE' || !googleConfig.sheetLocked) {
-    if (event) event.preventDefault();
-    showToast('Worksheet belum dibuat. Klik tombol + Buat Spreadsheet Baru terlebih dahulu.', 'warn');
-    return false;
+function buildShareableDeviceLink() {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('webhook');
+    url.searchParams.delete('sheetId');
+    url.searchParams.delete('sheetName');
+    if (googleConfig.webhookUrl) url.searchParams.set('webhook', googleConfig.webhookUrl);
+    if (googleConfig.spreadsheetId) url.searchParams.set('sheetId', googleConfig.spreadsheetId);
+    if (googleConfig.sheetName) url.searchParams.set('sheetName', googleConfig.sheetName);
+    return url.toString();
+  } catch (_) {
+    return window.location.href;
   }
-  return true;
+}
+
+function updateShareableDeviceLinkPreview() {
+  const el = document.getElementById('shareableDeviceLinkPreview');
+  if (!el) return;
+  const hookVal = document.getElementById('cfgWebhookUrl')?.value?.trim() || googleConfig.webhookUrl || '';
+  const sheetVal = document.getElementById('cfgSpreadsheetId')?.value?.trim() || googleConfig.spreadsheetId || '';
+  const nameVal = document.getElementById('cfgSheetName')?.value?.trim() || googleConfig.sheetName || '';
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('webhook');
+    url.searchParams.delete('sheetId');
+    url.searchParams.delete('sheetName');
+    if (hookVal) url.searchParams.set('webhook', hookVal);
+    if (sheetVal) url.searchParams.set('sheetId', sheetVal);
+    if (nameVal) url.searchParams.set('sheetName', nameVal);
+    el.value = url.toString();
+  } catch (_) {
+    el.value = buildShareableDeviceLink();
+  }
+}
+
+function copyShareableDeviceLink() {
+  updateShareableDeviceLinkPreview();
+  const el = document.getElementById('shareableDeviceLinkPreview');
+  if (!el) return;
+  el.select();
+  try {
+    document.execCommand('copy');
+    showToast('Link lintas perangkat berhasil disalin!');
+  } catch (_) {
+    showToast('Gagal menyalin link otomatis.', 'error');
+  }
 }
 
 function updateSheetHeaderUI() {
-  const rawId = (googleConfig.spreadsheetId || '').trim();
-  const id = (rawId && rawId !== 'AUTO_CREATE') ? rawId : '';
-  const isLocked = Boolean(id && googleConfig.sheetLocked);
-
+  const id = googleConfig.spreadsheetId || '';
   const infoEl = document.getElementById('activeSheetInfo');
   const linkEl = document.getElementById('openSheetLink');
-  const createBtn = document.getElementById('btnCreateSpreadsheet');
-  const modalCreateBtn = document.getElementById('btnModalCreateSheet');
-  const cfgIdInput = document.getElementById('cfgSpreadsheetId');
-  const lockBadge = document.getElementById('cfgSheetLockBadge');
   const connectBtn = document.getElementById('btnConnectGoogle');
-  const accountEl = document.getElementById('connectedAccountInfo');
-  const driveLinkEl = document.getElementById('openDriveFolderLink');
-
   if (infoEl) {
-    infoEl.textContent = isLocked
-      ? `Sheet ID (Terkunci): ${id}${googleConfig.sheetName ? ` (${googleConfig.sheetName})` : ''}`
-      : 'Sheet ID: Belum Dibuat';
+    infoEl.textContent = id
+      ? `Sheet ID: ${id}${googleConfig.sheetName ? ` (${googleConfig.sheetName})` : ''}`
+      : 'Sheet ID: Auto-Buat Saat Sinkron';
   }
-
   if (linkEl) {
-    if (isLocked) {
-      linkEl.href = googleConfig.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`;
-      linkEl.target = '_blank';
-      linkEl.rel = 'noopener noreferrer';
-      linkEl.textContent = 'Buka Worksheet';
-      linkEl.title = 'Buka file Google Sheets pertama yang sudah dikunci';
-      linkEl.className = 'inline-block bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-medium transition';
-    } else {
-      linkEl.href = '#';
-      linkEl.removeAttribute('target');
-      linkEl.removeAttribute('rel');
-      linkEl.textContent = 'Buka Worksheet (Belum Ada)';
-      linkEl.title = 'Belum ada worksheet: klik + Buat Spreadsheet Baru terlebih dahulu';
-      linkEl.className = 'inline-block bg-slate-800 text-slate-400 border border-slate-700 cursor-not-allowed px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-medium transition';
-    }
+    linkEl.href = id
+      ? `https://docs.google.com/spreadsheets/d/${encodeURIComponent(id)}/edit`
+      : 'https://docs.google.com/spreadsheets/u/0/';
   }
-
-  if (createBtn) {
-    if (isLocked) {
-      createBtn.disabled = true;
-      createBtn.textContent = 'Worksheet Terkunci';
-      createBtn.title = 'Worksheet pertama sudah dibuat dan dikunci permanen';
-      createBtn.className = 'bg-slate-800 text-emerald-300 border border-emerald-700/60 cursor-not-allowed px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-semibold transition';
-    } else {
-      createBtn.disabled = false;
-      createBtn.textContent = '+ Buat Spreadsheet Baru';
-      createBtn.title = 'Buat folder Drive & file Google Sheets baru lengkap dengan format tabel';
-      createBtn.className = 'bg-emerald-600 hover:bg-emerald-500 text-white px-2.5 py-1 md:px-3 md:py-1.5 rounded-md font-semibold transition';
-    }
-  }
-
-  if (modalCreateBtn) {
-    if (isLocked) {
-      modalCreateBtn.disabled = true;
-      modalCreateBtn.textContent = 'Worksheet Sudah Terkunci';
-      modalCreateBtn.className = 'px-4 py-2 rounded-lg bg-slate-300 text-slate-600 text-xs font-semibold cursor-not-allowed';
-    } else {
-      modalCreateBtn.disabled = false;
-      modalCreateBtn.textContent = '+ Simpan & Buat Spreadsheet Baru';
-      modalCreateBtn.className = 'px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold';
-    }
-  }
-
-  if (cfgIdInput) {
-    cfgIdInput.readOnly = isLocked;
-    if (isLocked) {
-      cfgIdInput.classList.add('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-    } else {
-      cfgIdInput.classList.remove('bg-slate-100', 'text-slate-600', 'cursor-not-allowed');
-    }
-  }
-
-  if (lockBadge) {
-    if (isLocked) {
-      lockBadge.textContent = 'Terkunci Permanen';
-      lockBadge.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800';
-    } else {
-      lockBadge.textContent = 'Belum Dibuat';
-      lockBadge.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700';
-    }
-  }
-
-  const email = (googleConfig.connectedEmail || '').trim();
-  const folderName = (googleConfig.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk').trim();
-  const folderId = (googleConfig.folderId || '').trim();
-
-  if (accountEl) {
-    if (email) {
-      accountEl.textContent = `Akun: ${email}`;
-      accountEl.className = 'inline-flex items-center gap-1 px-2 py-0.5 md:px-2.5 md:py-1 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-700/70 font-medium truncate max-w-[260px]';
-    } else if (googleConfig.webhookUrl) {
-      accountEl.textContent = 'Akun: Web App Terhubung';
-      accountEl.className = 'inline-flex items-center gap-1 px-2 py-0.5 md:px-2.5 md:py-1 rounded-full bg-indigo-950/80 text-indigo-300 border border-indigo-700/70 font-medium truncate max-w-[260px]';
-    } else {
-      accountEl.textContent = 'Akun: Belum Terhubung';
-      accountEl.className = 'inline-flex items-center gap-1 px-2 py-0.5 md:px-2.5 md:py-1 rounded-full bg-slate-800/80 text-slate-400 border border-slate-700/80 font-medium truncate max-w-[260px]';
-    }
-  }
-
-  if (driveLinkEl) {
-    driveLinkEl.textContent = `Drive: ${folderName}`;
-    driveLinkEl.href = googleConfig.folderUrl
-      ? googleConfig.folderUrl
-      : (folderId ? `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}` : 'https://drive.google.com/drive/my-drive');
-  }
-
   if (connectBtn) {
     if (oauthToken) {
-      connectBtn.textContent = email ? `Terhubung (${email})` : 'Akun Google Terhubung';
+      connectBtn.textContent = 'Akun Google Terhubung';
       connectBtn.className = 'bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-semibold px-2 py-0.5 md:px-2.5 md:py-1 rounded transition';
     } else {
       connectBtn.textContent = 'Hubungkan Akun Google';
       connectBtn.className = 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-2 py-0.5 md:px-2.5 md:py-1 rounded transition';
     }
   }
-
   updateShareableDeviceLinkPreview();
-}
-
-function updateShareableDeviceLinkPreview() {
-  const input = document.getElementById('shareableDeviceLinkPreview');
-  if (!input) return;
-  const webhookEl = document.getElementById('cfgWebhookUrl');
-  const sheetIdEl = document.getElementById('cfgSpreadsheetId');
-  const sheetNameEl = document.getElementById('cfgSheetName');
-
-  const webhook = webhookEl ? webhookEl.value.trim() : (googleConfig.webhookUrl || '');
-  const sheetId = sheetIdEl ? sheetIdEl.value.trim() : (googleConfig.spreadsheetId || '');
-  const sheetName = sheetNameEl ? sheetNameEl.value.trim() : (googleConfig.sheetName || '');
-
-  const base = `${window.location.origin}${window.location.pathname}`;
-  const params = new URLSearchParams();
-  if (webhook) params.set('webhook', webhook);
-  if (sheetId && sheetId !== 'AUTO_CREATE') params.set('sheetId', sheetId);
-  if (sheetName) params.set('sheetName', sheetName);
-
-  const qs = params.toString();
-  input.value = qs ? `${base}?${qs}` : base;
-}
-
-function copyShareableDeviceLink() {
-  updateShareableDeviceLinkPreview();
-  const input = document.getElementById('shareableDeviceLinkPreview');
-  if (!input || !input.value) return;
-  input.select();
-  input.setSelectionRange(0, 99999);
-  try {
-    document.execCommand('copy');
-    showToast('Link perangkat lain berhasil disalin!');
-  } catch (_) {
-    showToast('Gagal menyalin link otomatis.', 'error');
-  }
 }
 
 function loadGoogleConfig() {
@@ -561,25 +406,21 @@ function loadGoogleConfig() {
     const saved = JSON.parse(localStorage.getItem(CONFIG_KEY));
     if (saved && typeof saved === 'object') {
       googleConfig = { ...googleConfig, ...saved };
-      if (googleConfig.spreadsheetId && googleConfig.spreadsheetId !== 'AUTO_CREATE') {
-        googleConfig.sheetLocked = true;
-      }
     }
     const params = new URLSearchParams(window.location.search || '');
     const qWebhook = (params.get('webhook') || '').trim();
     const qSheetId = (params.get('sheetId') || '').trim();
     const qSheetName = (params.get('sheetName') || '').trim();
     let updatedFromUrl = false;
-    if (qWebhook && !googleConfig.webhookUrl) {
+    if (qWebhook) {
       googleConfig.webhookUrl = qWebhook;
       updatedFromUrl = true;
     }
-    if (qSheetId && !googleConfig.sheetLocked) {
+    if (qSheetId) {
       googleConfig.spreadsheetId = qSheetId;
-      googleConfig.sheetLocked = true;
       updatedFromUrl = true;
     }
-    if (qSheetName && !googleConfig.sheetName) {
+    if (qSheetName) {
       googleConfig.sheetName = qSheetName;
       updatedFromUrl = true;
     }
@@ -619,7 +460,6 @@ function openGoogleSettings() {
   document.getElementById('cfgRootFolderName').value = googleConfig.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk';
   document.getElementById('cfgFolderId').value = googleConfig.folderId || '';
   document.getElementById('appsScriptPreview').textContent = APPS_SCRIPT_TEMPLATE;
-  updateSheetHeaderUI();
   updateShareableDeviceLinkPreview();
 
   const modal = document.getElementById('googleSettingsModal');
@@ -637,14 +477,7 @@ function saveGoogleSettings(andConnect = false) {
   googleConfig.webhookUrl = document.getElementById('cfgWebhookUrl').value.trim();
   googleConfig.accessTokenSecret = document.getElementById('cfgAccessToken').value.trim();
   googleConfig.clientId = document.getElementById('cfgClientId').value.trim();
-  if (!googleConfig.sheetLocked) {
-    const enteredId = document.getElementById('cfgSpreadsheetId').value.trim();
-    if (enteredId && enteredId !== 'AUTO_CREATE') {
-      googleConfig.spreadsheetId = enteredId;
-      googleConfig.spreadsheetUrl = '';
-      googleConfig.sheetLocked = true;
-    }
-  }
+  googleConfig.spreadsheetId = document.getElementById('cfgSpreadsheetId').value.trim();
   googleConfig.sheetName = document.getElementById('cfgSheetName').value.trim();
   googleConfig.rootFolderName = document.getElementById('cfgRootFolderName').value.trim() || 'Tanda Terima Berkas - BPR Luwuk';
   googleConfig.folderId = document.getElementById('cfgFolderId').value.trim();
@@ -655,20 +488,15 @@ function saveGoogleSettings(andConnect = false) {
 
   saveGoogleConfigStorage();
   closeGoogleSettings();
-  showToast(googleConfig.sheetLocked ? 'Pengaturan tersimpan & ID Worksheet terkunci.' : 'Pengaturan Google Drive & Sheet tersimpan.');
+  showToast('Pengaturan Google Drive & Sheet tersimpan.');
 
-  if (googleConfig.webhookUrl && googleConfig.sheetLocked && googleConfig.autoSync) {
+  if (googleConfig.webhookUrl && googleConfig.autoSync) {
     syncToGoogleSheets(false);
   } else if (andConnect && googleConfig.clientId && !googleConfig.webhookUrl) {
     connectGoogle();
-  } else if (googleConfig.autoSync && googleConfig.sheetLocked) {
+  } else if (googleConfig.autoSync) {
     scheduleAutoSync();
   }
-}
-
-async function saveAndCreateSpreadsheet() {
-  saveGoogleSettings(false);
-  await createSpreadsheetInDrive();
 }
 
 function copyAppsScriptCode() {
@@ -679,41 +507,10 @@ function copyAppsScriptCode() {
   try {
     document.execCommand('copy');
     showToast('Kode Google Apps Script berhasil disalin!');
-  } catch (_) {
+  } catch (err) {
     showToast('Gagal menyalin kode otomatis.', 'error');
   }
   document.body.removeChild(textarea);
-}
-
-function loadGsiScript() {
-  if (window.google && window.google.accounts && window.google.accounts.oauth2) {
-    return Promise.resolve(true);
-  }
-  if (gsiReadyPromise) {
-    return gsiReadyPromise;
-  }
-  gsiReadyPromise = new Promise((resolve) => {
-    const existing = document.getElementById('gsiScript');
-    if (existing) {
-      existing.addEventListener('load', () => resolve(Boolean(window.google && window.google.accounts && window.google.accounts.oauth2)), { once: true });
-      existing.addEventListener('error', () => resolve(false), { once: true });
-      setTimeout(() => {
-        if (window.google && window.google.accounts && window.google.accounts.oauth2) {
-          resolve(true);
-        }
-      }, 1500);
-      return;
-    }
-    const script = document.createElement('script');
-    script.id = 'gsiScriptDynamic';
-    script.src = 'https://accounts.google.com/gsi/client';
-    script.async = true;
-    script.defer = true;
-    script.onload = () => resolve(Boolean(window.google && window.google.accounts && window.google.accounts.oauth2));
-    script.onerror = () => resolve(false);
-    document.head.appendChild(script);
-  });
-  return gsiReadyPromise;
 }
 
 function ensureTokenClient() {
@@ -760,13 +557,13 @@ async function connectGoogle(onSuccess = null) {
 
   if (!googleConfig.clientId) {
     openGoogleSettings();
-    showToast('Masukkan Google OAuth 2.0 Client ID (atau tempel Apps Script Web App URL).', 'warn');
+    showToast('Masukkan Google OAuth 2.0 Client ID (atau pakai Apps Script Web App URL tanpa Client ID).', 'warn');
     return;
   }
 
   if (window.location.protocol === 'file:') {
     setSyncStatus('Origin file:// tidak didukung OAuth Google', 'warn');
-    showToast('Google OAuth tidak mengizinkan file://. Jalankan lewat https:// atau Apps Script Web App URL.', 'warn');
+    showToast('Google OAuth tidak mengizinkan file://. Jalankan lewat http://localhost atau server web, atau gunakan Apps Script Web App URL.', 'warn');
     openGoogleSettings();
     return;
   }
@@ -775,7 +572,7 @@ async function connectGoogle(onSuccess = null) {
   const ready = await loadGsiScript();
   if (!ready || !ensureTokenClient()) {
     setSyncStatus('Layanan Google OAuth gagal dimuat', 'error');
-    showToast('Gagal memuat layanan login Google. Periksa koneksi internet atau pemblokir script.', 'error');
+    showToast('Gagal memuat layanan login Google. Periksa koneksi internet atau pemblokir iklan/script.', 'error');
     return;
   }
 
@@ -787,82 +584,13 @@ async function connectGoogle(onSuccess = null) {
   }
 }
 
-async function ensureOAuthDriveFolderId() {
-  if (!oauthToken) return '';
-  if (googleConfig.folderId) {
-    googleConfig.folderUrl = `https://drive.google.com/drive/folders/${encodeURIComponent(googleConfig.folderId)}`;
-    return googleConfig.folderId;
-  }
-
-  const folderName = (googleConfig.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk').trim();
-  const escapedName = folderName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-
-  try {
-    const query = `name = '${escapedName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`;
-    const searchRes = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,webViewLink)&pageSize=5`, {
-      headers: { Authorization: `Bearer ${oauthToken}` }
-    });
-    if (searchRes.ok) {
-      const searchData = await searchRes.json();
-      if (Array.isArray(searchData.files) && searchData.files.length > 0) {
-        const found = searchData.files[0];
-        googleConfig.folderId = found.id;
-        googleConfig.folderUrl = found.webViewLink || `https://drive.google.com/drive/folders/${encodeURIComponent(found.id)}`;
-        saveGoogleConfigStorage();
-        return found.id;
-      }
-    }
-  } catch (_) {}
-
-  const createFolderRes = await fetch('https://www.googleapis.com/drive/v3/files?fields=id,name,webViewLink', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${oauthToken}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      name: folderName,
-      mimeType: 'application/vnd.google-apps.folder'
-    })
-  });
-
-  if (!createFolderRes.ok) return '';
-  const createdFolder = await createFolderRes.json();
-  if (createdFolder && createdFolder.id) {
-    googleConfig.folderId = createdFolder.id;
-    googleConfig.folderUrl = createdFolder.webViewLink || `https://drive.google.com/drive/folders/${encodeURIComponent(createdFolder.id)}`;
-    saveGoogleConfigStorage();
-    return createdFolder.id;
-  }
-  return '';
-}
-
-async function moveSpreadsheetToFolderViaOAuth(fileId, targetFolderId) {
-  if (!oauthToken || !fileId || !targetFolderId) return;
-  try {
-    const metaRes = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=parents`, {
-      headers: { Authorization: `Bearer ${oauthToken}` }
-    });
-    if (!metaRes.ok) return;
-    const meta = await metaRes.json();
-    const parents = Array.isArray(meta.parents) ? meta.parents : [];
-    if (parents.includes(targetFolderId)) return;
-    const prevParents = parents.join(',');
-    const url = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?addParents=${encodeURIComponent(targetFolderId)}${prevParents ? `&removeParents=${encodeURIComponent(prevParents)}` : ''}`;
-    await fetch(url, {
-      method: 'PATCH',
-      headers: { Authorization: `Bearer ${oauthToken}` }
-    });
-  } catch (_) {}
-}
-
-function buildSheetValues(minDataRows = 0) {
+function buildSheetValues() {
   const title1 = document.getElementById('docMainTitle').value || 'TANDA TERIMA PERMINTAAN DAN PEMERIKSAAN BERKAS';
   const title2 = document.getElementById('docSubTitle').value || 'BPR MODERN EXPRES CABANG LUWUK';
   const values = [
-    [title1, '', '', '', '', '', '', '', '', '', '', '', ''],
-    [title2, '', '', '', '', '', '', '', '', '', '', '', ''],
-    ['', '', '', '', '', '', '', '', '', '', '', '', ''],
+    [title1],
+    [title2],
+    [],
     ['No', 'JENIS DOKUMEN', 'TGL DIMINTA', 'JML DOKUMEN', 'DITERIMA', '', '', '', 'DIKEMBALIKAN', '', '', '', 'KET'],
     ['', '', '', '', 'TGL', 'JML', 'MENYERAHKAN (NAMA & TTD)', 'MENERIMA (NAMA & TTD)', 'TGL', 'JML', 'MENYERAHKAN (NAMA & TTD)', 'MENERIMA (NAMA & TTD)', '']
   ];
@@ -884,289 +612,58 @@ function buildSheetValues(minDataRows = 0) {
       r.ket || ''
     ]);
   });
-
-  while (values.length < 5 + minDataRows) {
-    values.push([values.length - 4, '', '', '', '', '', '', '', '', '', '', '', '']);
-  }
   return values;
 }
 
-async function formatNewSpreadsheetViaApi(spreadsheetId, sheetId, totalRows) {
-  const endRow = Math.max(10, totalRows);
-  const colWidths = [45, 240, 105, 80, 100, 70, 175, 175, 100, 70, 175, 175, 150];
-  const requests = [
-    { mergeCells: { range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 13 }, mergeType: 'MERGE_ALL' } },
-    { mergeCells: { range: { sheetId, startRowIndex: 1, endRowIndex: 2, startColumnIndex: 0, endColumnIndex: 13 }, mergeType: 'MERGE_ALL' } },
-    { mergeCells: { range: { sheetId, startRowIndex: 3, endRowIndex: 5, startColumnIndex: 0, endColumnIndex: 1 }, mergeType: 'MERGE_ALL' } },
-    { mergeCells: { range: { sheetId, startRowIndex: 3, endRowIndex: 5, startColumnIndex: 1, endColumnIndex: 2 }, mergeType: 'MERGE_ALL' } },
-    { mergeCells: { range: { sheetId, startRowIndex: 3, endRowIndex: 5, startColumnIndex: 2, endColumnIndex: 3 }, mergeType: 'MERGE_ALL' } },
-    { mergeCells: { range: { sheetId, startRowIndex: 3, endRowIndex: 5, startColumnIndex: 3, endColumnIndex: 4 }, mergeType: 'MERGE_ALL' } },
-    { mergeCells: { range: { sheetId, startRowIndex: 3, endRowIndex: 4, startColumnIndex: 4, endColumnIndex: 8 }, mergeType: 'MERGE_ALL' } },
-    { mergeCells: { range: { sheetId, startRowIndex: 3, endRowIndex: 4, startColumnIndex: 8, endColumnIndex: 12 }, mergeType: 'MERGE_ALL' } },
-    { mergeCells: { range: { sheetId, startRowIndex: 3, endRowIndex: 5, startColumnIndex: 12, endColumnIndex: 13 }, mergeType: 'MERGE_ALL' } },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 0, endRowIndex: 2, startColumnIndex: 0, endColumnIndex: 13 },
-        cell: {
-          userEnteredFormat: {
-            horizontalAlignment: 'CENTER',
-            verticalAlignment: 'MIDDLE',
-            textFormat: { bold: true, fontSize: 12 }
-          }
-        },
-        fields: 'userEnteredFormat(horizontalAlignment,verticalAlignment,textFormat)'
-      }
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: 5, startColumnIndex: 0, endColumnIndex: 13 },
-        cell: {
-          userEnteredFormat: {
-            backgroundColor: { red: 0.886, green: 0.91, blue: 0.941 },
-            horizontalAlignment: 'CENTER',
-            verticalAlignment: 'MIDDLE',
-            wrapStrategy: 'WRAP',
-            textFormat: { bold: true, fontSize: 10 }
-          }
-        },
-        fields: 'userEnteredFormat(backgroundColor,horizontalAlignment,verticalAlignment,wrapStrategy,textFormat)'
-      }
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: 5, startColumnIndex: 4, endColumnIndex: 8 },
-        cell: { userEnteredFormat: { backgroundColor: { red: 0.859, green: 0.918, blue: 0.996 } } },
-        fields: 'userEnteredFormat.backgroundColor'
-      }
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: 5, startColumnIndex: 8, endColumnIndex: 12 },
-        cell: { userEnteredFormat: { backgroundColor: { red: 0.82, green: 0.98, blue: 0.898 } } },
-        fields: 'userEnteredFormat.backgroundColor'
-      }
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 5, endRowIndex: Math.max(50, endRow + 20), startColumnIndex: 2, endColumnIndex: 3 },
-        cell: { userEnteredFormat: { numberFormat: { type: 'TEXT' }, horizontalAlignment: 'CENTER' } },
-        fields: 'userEnteredFormat(numberFormat,horizontalAlignment)'
-      }
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 5, endRowIndex: Math.max(50, endRow + 20), startColumnIndex: 4, endColumnIndex: 5 },
-        cell: { userEnteredFormat: { numberFormat: { type: 'TEXT' }, horizontalAlignment: 'CENTER' } },
-        fields: 'userEnteredFormat(numberFormat,horizontalAlignment)'
-      }
-    },
-    {
-      repeatCell: {
-        range: { sheetId, startRowIndex: 5, endRowIndex: Math.max(50, endRow + 20), startColumnIndex: 8, endColumnIndex: 9 },
-        cell: { userEnteredFormat: { numberFormat: { type: 'TEXT' }, horizontalAlignment: 'CENTER' } },
-        fields: 'userEnteredFormat(numberFormat,horizontalAlignment)'
-      }
-    },
-    {
-      updateBorders: {
-        range: { sheetId, startRowIndex: 3, endRowIndex: endRow, startColumnIndex: 0, endColumnIndex: 13 },
-        top: { style: 'SOLID', width: 1, color: { red: 0.39, green: 0.45, blue: 0.55 } },
-        bottom: { style: 'SOLID', width: 1, color: { red: 0.39, green: 0.45, blue: 0.55 } },
-        left: { style: 'SOLID', width: 1, color: { red: 0.39, green: 0.45, blue: 0.55 } },
-        right: { style: 'SOLID', width: 1, color: { red: 0.39, green: 0.45, blue: 0.55 } },
-        innerHorizontal: { style: 'SOLID', width: 1, color: { red: 0.58, green: 0.64, blue: 0.72 } },
-        innerVertical: { style: 'SOLID', width: 1, color: { red: 0.58, green: 0.64, blue: 0.72 } }
-      }
-    }
-  ];
-
-  colWidths.forEach((pixelSize, colIdx) => {
-    requests.push({
-      updateDimensionProperties: {
-        range: { sheetId, dimension: 'COLUMNS', startIndex: colIdx, endIndex: colIdx + 1 },
-        properties: { pixelSize },
-        fields: 'pixelSize'
-      }
-    });
-  });
-
-  await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${oauthToken}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ requests })
-  });
-}
-
-async function syncSignaturesViaOAuth(spreadsheetId, targetSheetName) {
-  try {
-    const metaRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties`, {
-      headers: { Authorization: `Bearer ${oauthToken}` }
-    });
-    if (!metaRes.ok) return;
-    const meta = await metaRes.json();
-    const sheetsList = Array.isArray(meta.sheets) ? meta.sheets : [];
-    const hasSigSheet = sheetsList.some(s => s.properties && s.properties.title === '_TTD_DATA');
-
-    if (!hasSigSheet) {
-      await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${oauthToken}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          requests: [{ addSheet: { properties: { title: '_TTD_DATA', hidden: true } } }]
-        })
-      });
-    }
-
-    const sigValues = [['SHEET_NAME', 'ROW_INDEX', 'TTD_TERIMA_SERAH', 'TTD_TERIMA_TERIMA', 'TTD_KEMBALI_SERAH', 'TTD_KEMBALI_TERIMA']];
-    rows.forEach((r, idx) => {
-      if (r.ttdTerimaSerah || r.ttdTerimaTerima || r.ttdKembaliSerah || r.ttdKembaliTerima) {
-        sigValues.push([
-          targetSheetName,
-          idx,
-          r.ttdTerimaSerah || '',
-          r.ttdTerimaTerima || '',
-          r.ttdKembaliSerah || '',
-          r.ttdKembaliTerima || ''
-        ]);
-      }
-    });
-
-    await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent('_TTD_DATA!A1:F1000')}:clear`, {
+async function syncViaOAuth() {
+  if (!googleConfig.spreadsheetId) {
+    const title1 = document.getElementById('docMainTitle').value || 'TANDA TERIMA PERMINTAAN DAN PEMERIKSAAN BERKAS';
+    const title2 = document.getElementById('docSubTitle').value || 'BPR MODERN EXPRES CABANG LUWUK';
+    const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${oauthToken}` }
-    });
-
-    await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent('_TTD_DATA!A1')}?valueInputOption=RAW`, {
-      method: 'PUT',
       headers: {
         Authorization: `Bearer ${oauthToken}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ values: sigValues })
+      body: JSON.stringify({
+        properties: { title: `${title1} - ${title2}` },
+        sheets: [{ properties: { title: googleConfig.sheetName || 'Tanda Terima' } }]
+      })
     });
-  } catch (err) {
-    console.warn('Gagal menyinkronkan _TTD_DATA via OAuth:', err);
-  }
-}
-
-async function syncViaOAuth() {
-  const spreadsheetId = googleConfig.spreadsheetId || DEFAULT_SPREADSHEET_ID;
-  if (!spreadsheetId) {
-    throw new Error('Worksheet belum dibuat. Klik tombol + Buat Spreadsheet Baru terlebih dahulu.');
+    if (!createRes.ok) throw new Error(`HTTP ${createRes.status}`);
+    const created = await createRes.json();
+    googleConfig.spreadsheetId = created.spreadsheetId;
+    googleConfig.sheetName = (created.sheets && created.sheets[0] && created.sheets[0].properties && created.sheets[0].properties.title) || 'Tanda Terima';
+    saveGoogleConfigStorage();
   }
 
   const sheetName = googleConfig.sheetName || 'Tanda Terima';
-  const values = buildSheetValues(5);
-  const range = `${sheetName}!A1:M${Math.max(12, values.length + 5)}`;
+  const spreadsheetId = googleConfig.spreadsheetId;
+  const range = `${sheetName}!A1:M${Math.max(10, buildSheetValues().length + 5)}`;
 
   await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:clear`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${oauthToken}` }
   });
 
-  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${sheetName}!A1`)}?valueInputOption=RAW`, {
+  const res = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${sheetName}!A1`)}?valueInputOption=USER_ENTERED`, {
     method: 'PUT',
     headers: {
       Authorization: `Bearer ${oauthToken}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify({ values })
+    body: JSON.stringify({ values: buildSheetValues() })
   });
 
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`);
-  }
-
-  await syncSignaturesViaOAuth(spreadsheetId, sheetName);
-}
-
-function sendViaHiddenForm(url, payloadObj) {
-  return new Promise((resolve) => {
-    const iframeName = 'gas_sync_frame_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
-    const iframe = document.createElement('iframe');
-    iframe.name = iframeName;
-    iframe.style.display = 'none';
-    document.body.appendChild(iframe);
-
-    const form = document.createElement('form');
-    form.method = 'POST';
-    form.action = url;
-    form.target = iframeName;
-    form.style.display = 'none';
-
-    const input = document.createElement('input');
-    input.type = 'hidden';
-    input.name = 'payload';
-    input.value = JSON.stringify(payloadObj);
-    form.appendChild(input);
-
-    document.body.appendChild(form);
-
-    let settled = false;
-    const finish = (result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timeoutId);
-      setTimeout(() => {
-        form.remove();
-        iframe.remove();
-      }, 1500);
-      resolve(result);
-    };
-
-    const timeoutId = setTimeout(() => {
-      finish({ ok: true, mode: 'form_post' });
-    }, 4500);
-
-    iframe.addEventListener('load', () => {
-      finish({ ok: true, mode: 'form_post' });
-    }, { once: true });
-
-    form.submit();
-  });
-}
-
-async function sendWebhookPayload(extraPayload = {}) {
-  if (!googleConfig.webhookUrl) return null;
-  const body = {
-    spreadsheetId: googleConfig.spreadsheetId || '',
-    sheetName: googleConfig.sheetName || '',
-    folderId: googleConfig.folderId || '',
-    rootFolderName: googleConfig.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk',
-    token: googleConfig.accessTokenSecret || '',
-    mainTitle: document.getElementById('docMainTitle').value,
-    subTitle: document.getElementById('docSubTitle').value,
-    rows,
-    ...extraPayload
-  };
-
-  try {
-    const response = await fetch(googleConfig.webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(body)
-    });
-    const text = await response.text();
-    try {
-      return JSON.parse(text);
-    } catch (_) {
-      return { ok: response.ok, raw: text };
-    }
-  } catch (_) {
-    return await sendViaHiddenForm(googleConfig.webhookUrl, body);
   }
 }
 
 function scheduleRetry() {
   clearTimeout(retryTimer);
   retryTimer = setTimeout(() => {
-    if (googleConfig.autoSync && googleConfig.sheetLocked) {
+    if (googleConfig.autoSync) {
       flushSyncQueue(true);
     }
   }, 4000);
@@ -1175,11 +672,6 @@ function scheduleRetry() {
 async function flushSyncQueue(isSilent = true) {
   if (isSyncing) {
     hasPendingSync = true;
-    return;
-  }
-
-  if (!googleConfig.sheetLocked || !googleConfig.spreadsheetId) {
-    setSyncStatus('Menunggu Buat Spreadsheet Baru', 'idle');
     return;
   }
 
@@ -1193,22 +685,10 @@ async function flushSyncQueue(isSilent = true) {
       if (res && res.ok === false) {
         throw new Error(res.error || 'Gagal sinkron');
       }
-      if (res && res.spreadsheetUrl && !googleConfig.spreadsheetUrl) {
-        googleConfig.spreadsheetUrl = res.spreadsheetUrl;
+      if (res && res.spreadsheetId && res.spreadsheetId !== googleConfig.spreadsheetId) {
+        googleConfig.spreadsheetId = res.spreadsheetId;
+        saveGoogleConfigStorage();
       }
-      if (res && res.ownerEmail) {
-        googleConfig.connectedEmail = res.ownerEmail;
-      }
-      if (res && res.folderId) {
-        googleConfig.folderId = res.folderId;
-      }
-      if (res && res.folderName) {
-        googleConfig.rootFolderName = res.folderName;
-      }
-      if (res && res.folderUrl) {
-        googleConfig.folderUrl = res.folderUrl;
-      }
-      saveGoogleConfigStorage();
       const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       setSyncStatus(`Tersinkron (${jam})`, 'ok');
       if (!isSilent) showToast('Data berhasil disinkronkan ke Google Sheets!');
@@ -1219,10 +699,10 @@ async function flushSyncQueue(isSilent = true) {
       setSyncStatus(`Tersinkron (${jam})`, 'ok');
       if (!isSilent) showToast('Data berhasil disinkronkan ke Google Sheets!');
     } else {
-      setSyncStatus('Tersimpan Lokal (Hubungkan Google / Web App untuk Sync)', 'idle');
+      setSyncStatus('Tersimpan Lokal (Isi Web App URL / Login Google untuk Cloud)', 'idle');
       if (!isSilent) {
         openGoogleSettings();
-        showToast('Hubungkan Akun Google atau isi Apps Script Web App URL dulu.', 'warn');
+        showToast('Atur Apps Script Web App URL atau hubungkan Akun Google dulu.', 'warn');
       }
     }
   } catch (err) {
@@ -1253,146 +733,80 @@ async function syncToGoogleSheets(isSilent = false) {
   await flushSyncQueue(isSilent);
 }
 
-function normalizeDateInput(val) {
-  if (!val) return '';
-  const s = String(val).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-  if (dmy) {
-    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
-  }
-  const parsed = new Date(s);
-  if (!isNaN(parsed.getTime())) {
-    const y = parsed.getFullYear();
-    const m = String(parsed.getMonth() + 1).padStart(2, '0');
-    const d = String(parsed.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-  return '';
-}
-
 async function pullFromGoogleSheets() {
-  try {
-    if (googleConfig.webhookUrl) {
+  if (!oauthToken && !googleConfig.webhookUrl) {
+    if (googleConfig.clientId) {
+      connectGoogle(() => pullFromGoogleSheets());
+    } else {
+      openGoogleSettings();
+      showToast('Hubungkan Akun Google atau isi Apps Script Web App URL dulu.', 'warn');
+    }
+    return;
+  }
+
+  if (!oauthToken && googleConfig.webhookUrl) {
+    try {
+      setSyncStatus('Memuat data terbaru dari Google Sheet...', 'syncing');
       const url = new URL(googleConfig.webhookUrl);
       if (googleConfig.spreadsheetId) url.searchParams.set('sheetId', googleConfig.spreadsheetId);
       if (googleConfig.sheetName) url.searchParams.set('sheetName', googleConfig.sheetName);
-
       const res = await fetch(url.toString(), { method: 'GET' });
       const data = await res.json();
       if (data && data.ok === false) throw new Error(data.error || 'Gagal memuat data');
-
-      if (!googleConfig.sheetLocked && data && data.spreadsheetId) {
+      if (data && data.spreadsheetId && !googleConfig.spreadsheetId) {
         googleConfig.spreadsheetId = data.spreadsheetId;
-        googleConfig.sheetLocked = true;
+        saveGoogleConfigStorage();
       }
-      if (data && data.spreadsheetUrl && !googleConfig.spreadsheetUrl) {
-        googleConfig.spreadsheetUrl = data.spreadsheetUrl;
-      }
-      if (data && data.folderId && !googleConfig.folderId) {
-        googleConfig.folderId = data.folderId;
-      }
-      if (data && data.folderUrl && !googleConfig.folderUrl) {
-        googleConfig.folderUrl = data.folderUrl;
-      }
-      saveGoogleConfigStorage();
-
-      const remoteRows = Array.isArray(data.rows) ? data.rows : [];
-      if (remoteRows.length > 0) {
-        let hadLocalOnlySig = false;
-        const merged = remoteRows.map((r, idx) => {
-          const localMatch = rows[idx] || {};
-          const sigs = {
-            ttdTerimaSerah: r.ttdTerimaSerah || localMatch.ttdTerimaSerah || '',
-            ttdTerimaTerima: r.ttdTerimaTerima || localMatch.ttdTerimaTerima || '',
-            ttdKembaliSerah: r.ttdKembaliSerah || localMatch.ttdKembaliSerah || '',
-            ttdKembaliTerima: r.ttdKembaliTerima || localMatch.ttdKembaliTerima || ''
-          };
-          if (
-            (!r.ttdTerimaSerah && localMatch.ttdTerimaSerah) ||
-            (!r.ttdTerimaTerima && localMatch.ttdTerimaTerima) ||
-            (!r.ttdKembaliSerah && localMatch.ttdKembaliSerah) ||
-            (!r.ttdKembaliTerima && localMatch.ttdKembaliTerima)
-          ) {
-            hadLocalOnlySig = true;
-          }
-          return {
-            jenis: String(r.jenis || ''),
-            tglDiminta: normalizeDateInput(r.tglDiminta),
-            jmlDiminta: String(r.jmlDiminta || ''),
-            tglTerima: normalizeDateInput(r.tglTerima),
-            jmlTerima: String(r.jmlTerima || ''),
-            namaTerimaSerah: String(r.namaTerimaSerah || ''),
-            ttdTerimaSerah: sigs.ttdTerimaSerah,
-            namaTerimaTerima: String(r.namaTerimaTerima || ''),
-            ttdTerimaTerima: sigs.ttdTerimaTerima,
-            tglKembali: normalizeDateInput(r.tglKembali),
-            jmlKembali: String(r.jmlKembali || ''),
-            namaKembaliSerah: String(r.namaKembaliSerah || ''),
-            ttdKembaliSerah: sigs.ttdKembaliSerah,
-            namaKembaliTerima: String(r.namaKembaliTerima || ''),
-            ttdKembaliTerima: sigs.ttdKembaliTerima,
-            ket: String(r.ket || '')
-          };
-        });
-        rows = merged;
-        saveState(hadLocalOnlySig);
-        renderTable();
-      }
-      setSyncStatus('Tersinkron dengan Google Sheet', 'ok');
+      if (data && data.mainTitle) document.getElementById('docMainTitle').value = data.mainTitle;
+      if (data && data.subTitle) document.getElementById('docSubTitle').value = data.subTitle;
+      const pulled = Array.isArray(data.rows) ? data.rows : [];
+      const prevRows = Array.isArray(rows) ? rows : [];
+      rows = pulled.length
+        ? pulled.map((r, i) => {
+            const localMatch = prevRows[i] || prevRows.find(p => p && p.jenis && p.jenis === r.jenis) || {};
+            return {
+              ...r,
+              tglDiminta: normalizeDateInput(r.tglDiminta),
+              tglTerima: normalizeDateInput(r.tglTerima),
+              tglKembali: normalizeDateInput(r.tglKembali),
+              ttdTerimaSerah: r.ttdTerimaSerah || localMatch.ttdTerimaSerah || '',
+              ttdTerimaTerima: r.ttdTerimaTerima || localMatch.ttdTerimaTerima || '',
+              ttdKembaliSerah: r.ttdKembaliSerah || localMatch.ttdKembaliSerah || '',
+              ttdKembaliTerima: r.ttdKembaliTerima || localMatch.ttdKembaliTerima || ''
+            };
+          })
+        : [createBlankRow()];
+      saveState(false);
+      renderTable();
+      setSyncStatus('Data tersinkron dari Google Sheet', 'ok');
+      showToast(`Berhasil memuat ${rows.length} baris dari Google Sheet.`);
+      return;
+    } catch (err) {
+      setSyncStatus('Gagal memuat dari Sheet', 'error');
+      showToast(`Gagal memuat data via Web App: ${err.message}`, 'error');
       return;
     }
+  }
 
-    if (!oauthToken) return;
+  if (!oauthToken) {
+    showToast('Tarik data langsung dari Sheets API membutuhkan koneksi OAuth Google.', 'warn');
+    return;
+  }
 
-    const sheetName = googleConfig.sheetName || 'Tanda Terima';
+  try {
+    setSyncStatus('Menarik data dari Google Sheets...', 'syncing');
+    const sheetName = googleConfig.sheetName || 'Sheet1';
     const spreadsheetId = googleConfig.spreadsheetId || DEFAULT_SPREADSHEET_ID;
-    if (!spreadsheetId) return;
-
     const url = `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`${sheetName}!A6:M`)}`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${oauthToken}` } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const values = data.values || [];
 
-    const sigMap = {};
-    try {
-      const sigRes = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent('_TTD_DATA!A2:F1000')}`, {
-        headers: { Authorization: `Bearer ${oauthToken}` }
-      });
-      if (sigRes.ok) {
-        const sigData = await sigRes.json();
-        (sigData.values || []).forEach(sr => {
-          if (String(sr[0] || '') === String(sheetName)) {
-            sigMap[Number(sr[1])] = {
-              ttdTerimaSerah: String(sr[2] || ''),
-              ttdTerimaTerima: String(sr[3] || ''),
-              ttdKembaliSerah: String(sr[4] || ''),
-              ttdKembaliTerima: String(sr[5] || '')
-            };
-          }
-        });
-      }
-    } catch (_) {}
-
-    let hadLocalOnlySig = false;
     const pulled = values
       .filter(r => Array.isArray(r) && r.some(cell => String(cell || '').trim() !== ''))
-      .map((r, idx) => {
-        const localMatch = rows[idx] || {};
-        const remoteSig = sigMap[idx] || {};
-        const ttdTerimaSerah = remoteSig.ttdTerimaSerah || localMatch.ttdTerimaSerah || '';
-        const ttdTerimaTerima = remoteSig.ttdTerimaTerima || localMatch.ttdTerimaTerima || '';
-        const ttdKembaliSerah = remoteSig.ttdKembaliSerah || localMatch.ttdKembaliSerah || '';
-        const ttdKembaliTerima = remoteSig.ttdKembaliTerima || localMatch.ttdKembaliTerima || '';
-        if (
-          (!remoteSig.ttdTerimaSerah && localMatch.ttdTerimaSerah) ||
-          (!remoteSig.ttdTerimaTerima && localMatch.ttdTerimaTerima) ||
-          (!remoteSig.ttdKembaliSerah && localMatch.ttdKembaliSerah) ||
-          (!remoteSig.ttdKembaliTerima && localMatch.ttdKembaliTerima)
-        ) {
-          hadLocalOnlySig = true;
-        }
+      .map((r, i) => {
+        const localMatch = rows[i] || {};
         return {
           jenis: String(r[1] || ''),
           tglDiminta: normalizeDateInput(r[2]),
@@ -1400,46 +814,40 @@ async function pullFromGoogleSheets() {
           tglTerima: normalizeDateInput(r[4]),
           jmlTerima: String(r[5] || ''),
           namaTerimaSerah: String(r[6] || ''),
-          ttdTerimaSerah,
+          ttdTerimaSerah: localMatch.ttdTerimaSerah || '',
           namaTerimaTerima: String(r[7] || ''),
-          ttdTerimaTerima,
+          ttdTerimaTerima: localMatch.ttdTerimaTerima || '',
           tglKembali: normalizeDateInput(r[8]),
           jmlKembali: String(r[9] || ''),
           namaKembaliSerah: String(r[10] || ''),
-          ttdKembaliSerah,
+          ttdKembaliSerah: localMatch.ttdKembaliSerah || '',
           namaKembaliTerima: String(r[11] || ''),
-          ttdKembaliTerima,
+          ttdKembaliTerima: localMatch.ttdKembaliTerima || '',
           ket: String(r[12] || '')
         };
       });
 
-    if (pulled.length > 0) {
-      rows = pulled;
-      saveState(hadLocalOnlySig);
-      renderTable();
-    }
+    rows = pulled.length ? pulled : [createBlankRow()];
+    saveState(false);
+    renderTable();
     setSyncStatus('Data ditarik dari Google Sheets', 'ok');
+    showToast(`Berhasil menarik ${rows.length} baris dari Google Sheets.`);
   } catch (err) {
-    console.warn('Gagal menarik data:', err);
+    setSyncStatus('Gagal menarik data', 'error');
+    showToast(`Gagal menarik data: ${err.message}`, 'error');
   }
 }
 
 async function createSpreadsheetInDrive() {
-  if (googleConfig.sheetLocked && googleConfig.spreadsheetId) {
-    showToast('Worksheet pertama sudah dibuat & dikunci permanen. Gunakan tombol Buka Worksheet.', 'warn');
-    return;
-  }
-
   const title1 = document.getElementById('docMainTitle').value || 'TANDA TERIMA PERMINTAAN DAN PEMERIKSAAN BERKAS';
   const title2 = document.getElementById('docSubTitle').value || 'BPR MODERN EXPRES CABANG LUWUK';
   const defaultName = `${title1} - ${title2} (${new Date().toISOString().slice(0, 10)})`;
 
   if (googleConfig.webhookUrl) {
     try {
-      setSyncStatus('Membuat folder & Worksheet baru...', 'syncing');
+      setSyncStatus('Membuat Spreadsheet baru di Drive...', 'syncing');
       const res = await sendWebhookPayload({
         action: 'create_spreadsheet',
-        spreadsheetId: '',
         spreadsheetTitle: defaultName,
         mainTitle: title1,
         subTitle: title2,
@@ -1450,24 +858,19 @@ async function createSpreadsheetInDrive() {
       }
       if (res && res.spreadsheetId) {
         googleConfig.spreadsheetId = res.spreadsheetId;
-        googleConfig.spreadsheetUrl = res.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${encodeURIComponent(res.spreadsheetId)}/edit`;
-        googleConfig.sheetLocked = true;
         if (res.sheetName) googleConfig.sheetName = res.sheetName;
-        if (res.ownerEmail) googleConfig.connectedEmail = res.ownerEmail;
-        if (res.folderId) googleConfig.folderId = res.folderId;
-        if (res.folderName) googleConfig.rootFolderName = res.folderName;
-        if (res.folderUrl) googleConfig.folderUrl = res.folderUrl;
         saveGoogleConfigStorage();
-        setSyncStatus('Folder & Worksheet dibuat, ID terkunci permanen', 'ok');
-        showToast('Folder Drive & Worksheet baru berhasil dibuat dan ID otomatis terkunci!');
+        setSyncStatus('Spreadsheet baru aktif di Drive', 'ok');
+        showToast('Spreadsheet baru berhasil dibuat & dihubungkan ke Drive!');
       } else {
-        setSyncStatus('Permintaan buat worksheet terkirim', 'ok');
-        showToast('Worksheet diproses. Silakan muat ulang dalam beberapa detik.', 'info');
+        setSyncStatus('Permintaan buat Sheet terkirim (cek Drive)', 'ok');
+        showToast('Permintaan buat spreadsheet baru telah dikirim ke Apps Script Anda.');
       }
       return;
     } catch (err) {
-      setSyncStatus('Gagal membuat worksheet', 'error');
+      setSyncStatus('Gagal membuat spreadsheet', 'error');
       showToast(`Gagal via Web App: ${err.message}`, 'error');
+      openGoogleSettings();
       return;
     }
   }
@@ -1477,16 +880,13 @@ async function createSpreadsheetInDrive() {
       connectGoogle(() => createSpreadsheetInDrive());
     } else {
       openGoogleSettings();
-      showToast('Isi OAuth Client ID lalu hubungkan Akun Google, atau tempel Web App URL lalu klik Simpan & Buat Spreadsheet Baru.', 'warn');
+      showToast('Silakan tempelkan Google Apps Script Web App URL (atau isi Client ID OAuth) terlebih dahulu.', 'warn');
     }
     return;
   }
 
   try {
-    setSyncStatus('Membuat folder & Worksheet di Google Drive...', 'syncing');
-    const targetFolderId = await ensureOAuthDriveFolderId();
-
-    const targetSheetTitle = googleConfig.sheetName || 'Tanda Terima';
+    setSyncStatus('Membuat Spreadsheet di Google Drive...', 'syncing');
     const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
       method: 'POST',
       headers: {
@@ -1495,35 +895,242 @@ async function createSpreadsheetInDrive() {
       },
       body: JSON.stringify({
         properties: { title: defaultName },
-        sheets: [{ properties: { title: targetSheetTitle } }]
+        sheets: [{ properties: { title: googleConfig.sheetName || 'Tanda Terima' } }]
       })
     });
     if (!createRes.ok) throw new Error(`HTTP ${createRes.status}`);
     const created = await createRes.json();
 
-    const newId = created.spreadsheetId;
-    const firstSheetProps = (created.sheets && created.sheets[0] && created.sheets[0].properties) || {};
-    const numericSheetId = firstSheetProps.sheetId || 0;
-
-    googleConfig.spreadsheetId = newId;
-    googleConfig.spreadsheetUrl = created.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${encodeURIComponent(newId)}/edit`;
-    googleConfig.sheetName = firstSheetProps.title || targetSheetTitle;
-    googleConfig.sheetLocked = true;
+    googleConfig.spreadsheetId = created.spreadsheetId;
+    googleConfig.sheetName = (created.sheets && created.sheets[0] && created.sheets[0].properties && created.sheets[0].properties.title) || 'Tanda Terima';
     saveGoogleConfigStorage();
 
-    if (targetFolderId) {
-      await moveSpreadsheetToFolderViaOAuth(newId, targetFolderId);
-    }
-
-    const initialValues = buildSheetValues(5);
     await syncViaOAuth();
-    await formatNewSpreadsheetViaApi(newId, numericSheetId, initialValues.length);
-
-    setSyncStatus('Folder & Worksheet dibuat, ID terkunci permanen', 'ok');
-    showToast('Folder Drive & Worksheet baru berhasil dibuat lengkap dengan format tabel!');
+    setSyncStatus('Spreadsheet baru aktif di Drive', 'ok');
+    showToast('Spreadsheet baru berhasil dibuat di Google Drive!');
   } catch (err) {
     setSyncStatus('Gagal membuat spreadsheet', 'error');
     showToast(`Gagal membuat spreadsheet: ${err.message}`, 'error');
+  }
+}
+
+async function backupToGoogleDrive() {
+  if (googleConfig.webhookUrl) {
+    try {
+      setSyncStatus('Mengunggah backup ke Google Drive...', 'syncing');
+      const res = await sendWebhookPayload({
+        action: 'backup_drive',
+        saveDriveBackup: true
+      });
+      if (res && res.ok === false) throw new Error(res.error || 'Gagal backup');
+      setSyncStatus('Backup tersimpan di Google Drive', 'ok');
+      showToast('Backup berhasil dikirim ke Google Drive!');
+      return;
+    } catch (err) {
+      showToast(`Gagal backup via Web App: ${err.message}`, 'error');
+    }
+  }
+
+  if (!oauthToken) {
+    if (googleConfig.clientId) {
+      connectGoogle(() => backupToGoogleDrive());
+    } else {
+      openGoogleSettings();
+      showToast('Atur Web App URL atau hubungkan Akun Google untuk backup ke Drive.', 'warn');
+    }
+    return;
+  }
+
+  try {
+    setSyncStatus('Mengunggah JSON ke Google Drive...', 'syncing');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const payload = JSON.stringify({
+      mainTitle: document.getElementById('docMainTitle').value,
+      subTitle: document.getElementById('docSubTitle').value,
+      rows
+    }, null, 2);
+
+    const metadata = {
+      name: `backup-tanda-terima-${stamp}.json`,
+      mimeType: 'application/json'
+    };
+    if (googleConfig.folderId) {
+      metadata.parents = [googleConfig.folderId];
+    }
+
+    const boundary = '-------314159265358979323846';
+    const multipartBody =
+      `--${boundary}\r\n` +
+      `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+      `${JSON.stringify(metadata)}\r\n` +
+      `--${boundary}\r\n` +
+      `Content-Type: application/json\r\n\r\n` +
+      `${payload}\r\n` +
+      `--${boundary}--`;
+
+    const uploadRes = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${oauthToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`
+      },
+      body: multipartBody
+    });
+
+    if (!uploadRes.ok) throw new Error(`HTTP ${uploadRes.status}`);
+    setSyncStatus('Backup tersimpan di Google Drive', 'ok');
+    showToast('File backup JSON berhasil diunggah ke Google Drive!');
+  } catch (err) {
+    setSyncStatus('Gagal backup ke Drive', 'error');
+    showToast(`Gagal backup ke Drive: ${err.message}`, 'error');
+  }
+}
+
+function sendViaHiddenForm(url, payloadObj) {
+  return new Promise((resolve, reject) => {
+    try {
+      const iframeName = 'gas_sync_frame_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+      const iframe = document.createElement('iframe');
+      iframe.name = iframeName;
+      iframe.style.display = 'none';
+      document.body.appendChild(iframe);
+
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = url;
+      form.target = iframeName;
+      form.style.display = 'none';
+
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = 'payload';
+      input.value = JSON.stringify(payloadObj);
+      form.appendChild(input);
+
+      document.body.appendChild(form);
+
+      let settled = false;
+      const cleanup = () => {
+        setTimeout(() => {
+          try { form.remove(); } catch (_) {}
+          try { iframe.remove(); } catch (_) {}
+        }, 1500);
+      };
+
+      const finishOk = (mode = 'form_post') => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        cleanup();
+        resolve({ ok: true, mode });
+      };
+
+      const finishErr = (message) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        cleanup();
+        reject(new Error(message));
+      };
+
+      const timeoutId = setTimeout(() => {
+        finishOk('form_post_timeout');
+      }, 8000);
+
+      iframe.addEventListener('load', () => {
+        try {
+          const doc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
+          const rawText = doc && doc.body ? (doc.body.innerText || doc.body.textContent || '').trim() : '';
+          if (rawText) {
+            try {
+              const parsed = JSON.parse(rawText);
+              if (parsed && parsed.ok === false) {
+                finishErr(parsed.error || 'Apps Script mengembalikan status gagal');
+                return;
+              }
+              if (parsed && parsed.ok === true) {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timeoutId);
+                cleanup();
+                resolve(parsed);
+                return;
+              }
+            } catch (_) {
+              if (/sign in|accounts\.google\.com|service login/i.test(rawText)) {
+                finishErr('Akses Web App ditolak. Atur "Who has access: Anyone" pada Deployment Web App.');
+                return;
+              }
+              if (/script function not found|cannot find method|exception/i.test(rawText)) {
+                finishErr('Terjadi error di kode Google Apps Script. Periksa eksekusi di menu Apps Script.');
+                return;
+              }
+            }
+          }
+        } catch (_) {
+          // Akses lintas-origin setelah redirect Apps Script normal; lanjutkan sebagai terkirim
+        }
+        setTimeout(() => finishOk('form_post_loaded'), 500);
+      }, { once: true });
+
+      iframe.addEventListener('error', () => {
+        finishErr('Gagal memuat respons dari Web App URL. Periksa koneksi internet dan URL.');
+      }, { once: true });
+
+      form.submit();
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function sendWebhookPayload(extraPayload = {}) {
+  if (!googleConfig.webhookUrl) {
+    throw new Error('Google Apps Script Web App URL belum diisi.');
+  }
+  const body = {
+    spreadsheetId: googleConfig.spreadsheetId || 'AUTO_CREATE',
+    sheetName: googleConfig.sheetName || '',
+    folderId: googleConfig.folderId || '',
+    rootFolderName: googleConfig.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk',
+    token: googleConfig.accessTokenSecret || '',
+    mainTitle: document.getElementById('docMainTitle').value,
+    subTitle: document.getElementById('docSubTitle').value,
+    rows,
+    ...extraPayload
+  };
+
+  try {
+    const response = await fetch(googleConfig.webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      redirect: 'follow'
+    });
+    const text = await response.text();
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && parsed.ok === false) {
+        throw new Error(parsed.error || 'Apps Script menolak permintaan');
+      }
+      return parsed;
+    } catch (parseErr) {
+      if (parseErr && parseErr.message && !parseErr.message.includes('JSON')) {
+        throw parseErr;
+      }
+      if (/sign in|accounts\.google\.com|service login/i.test(text)) {
+        throw new Error('Akses Web App memerlukan login. Setel "Who has access: Anyone".');
+      }
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      return { ok: true, raw: text };
+    }
+  } catch (err) {
+    if (err && /Who has access|Apps Script menolak|HTTP 401|HTTP 403/i.test(err.message || '')) {
+      throw err;
+    }
+    return await sendViaHiddenForm(googleConfig.webhookUrl, body);
   }
 }
 
@@ -1596,23 +1203,49 @@ function initCanvasPad(canvasId) {
     ctx,
     resize: resizeCanvas,
     clear: () => {
-      const rect = canvas.getBoundingClientRect();
-      ctx.clearRect(0, 0, rect.width || canvas.width, rect.height || canvas.height);
-      hasInk = false;
+      try {
+        const rect = canvas.getBoundingClientRect();
+        ctx.clearRect(0, 0, rect.width || canvas.width, rect.height || canvas.height);
+        hasInk = false;
+      } catch (err) {
+        console.warn('Gagal membersihkan canvas:', err);
+      }
     },
     isEmpty: () => !hasInk,
-    toDataURL: () => (hasInk ? canvas.toDataURL('image/png') : ''),
+    toDataURL: () => {
+      try {
+        return hasInk ? canvas.toDataURL('image/png') : '';
+      } catch (err) {
+        console.warn('Gagal mengambil gambar tanda tangan:', err);
+        return '';
+      }
+    },
     loadDataURL: (url) => {
-      const rect = canvas.getBoundingClientRect();
-      ctx.clearRect(0, 0, rect.width || canvas.width, rect.height || canvas.height);
-      hasInk = false;
-      if (!url) return;
-      const img = new Image();
-      img.onload = () => {
-        ctx.drawImage(img, 0, 0, rect.width || canvas.width / 2, rect.height || canvas.height / 2);
-        hasInk = true;
-      };
-      img.src = url;
+      try {
+        const rect = canvas.getBoundingClientRect();
+        const w = rect.width || (canvas.width / 2) || 150;
+        const h = rect.height || (canvas.height / 2) || 110;
+        ctx.clearRect(0, 0, w, h);
+        hasInk = false;
+        if (!url) return;
+        const img = new Image();
+        img.onload = () => {
+          try {
+            ctx.drawImage(img, 0, 0, w, h);
+            hasInk = true;
+          } catch (drawErr) {
+            console.warn('Gagal menggambar tanda tangan tersimpan:', drawErr);
+            hasInk = false;
+          }
+        };
+        img.onerror = () => {
+          hasInk = false;
+        };
+        img.src = url;
+      } catch (err) {
+        console.warn('Gagal memuat tanda tangan:', err);
+        hasInk = false;
+      }
     }
   };
 
@@ -1766,92 +1399,110 @@ function updateField(index, field, value) {
 }
 
 function editRowInForm(index) {
-  const r = rows[index];
-  if (!r) return;
-  setViewMode('form');
+  try {
+    const r = rows[index];
+    if (!r) return;
+    document.getElementById('editIndex').value = index;
+    document.getElementById('formTitle').textContent = `Edit Baris #${index + 1}`;
+    const badge = document.getElementById('editBadge');
+    badge.textContent = `Mode Edit #${index + 1}`;
+    badge.classList.remove('hidden');
 
-  document.getElementById('editIndex').value = index;
-  document.getElementById('formTitle').textContent = `Edit Baris #${index + 1}`;
-  const badge = document.getElementById('editBadge');
-  badge.textContent = `Mode Edit #${index + 1}`;
-  badge.classList.remove('hidden');
+    document.getElementById('fJenis').value = r.jenis || '';
+    document.getElementById('fTglDiminta').value = r.tglDiminta || '';
+    document.getElementById('fJmlDiminta').value = r.jmlDiminta || '';
+    document.getElementById('fTglTerima').value = r.tglTerima || '';
+    document.getElementById('fJmlTerima').value = r.jmlTerima || '';
+    document.getElementById('fNamaTerimaSerah').value = r.namaTerimaSerah || '';
+    document.getElementById('fNamaTerimaTerima').value = r.namaTerimaTerima || '';
+    document.getElementById('fTglKembali').value = r.tglKembali || '';
+    document.getElementById('fJmlKembali').value = r.jmlKembali || '';
+    document.getElementById('fNamaKembaliSerah').value = r.namaKembaliSerah || '';
+    document.getElementById('fNamaKembaliTerima').value = r.namaKembaliTerima || '';
+    document.getElementById('fKet').value = r.ket || '';
 
-  document.getElementById('fJenis').value = r.jenis || '';
-  document.getElementById('fTglDiminta').value = normalizeDateInput(r.tglDiminta);
-  document.getElementById('fJmlDiminta').value = r.jmlDiminta || '';
-  document.getElementById('fTglTerima').value = normalizeDateInput(r.tglTerima);
-  document.getElementById('fJmlTerima').value = r.jmlTerima || '';
-  document.getElementById('fNamaTerimaSerah').value = r.namaTerimaSerah || '';
-  document.getElementById('fNamaTerimaTerima').value = r.namaTerimaTerima || '';
-  document.getElementById('fTglKembali').value = normalizeDateInput(r.tglKembali);
-  document.getElementById('fJmlKembali').value = r.jmlKembali || '';
-  document.getElementById('fNamaKembaliSerah').value = r.namaKembaliSerah || '';
-  document.getElementById('fNamaKembaliTerima').value = r.namaKembaliTerima || '';
-  document.getElementById('fKet').value = r.ket || '';
-
-  requestAnimationFrame(() => {
-    ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima'].forEach(id => {
-      if (pads[id]) pads[id].resize();
-    });
     pads['padTerimaSerah']?.loadDataURL(r.ttdTerimaSerah || '');
     pads['padTerimaTerima']?.loadDataURL(r.ttdTerimaTerima || '');
     pads['padKembaliSerah']?.loadDataURL(r.ttdKembaliSerah || '');
     pads['padKembaliTerima']?.loadDataURL(r.ttdKembaliTerima || '');
-  });
 
-  document.getElementById('formPanel').scrollIntoView({ behavior: 'smooth' });
+    setViewMode('form');
+    document.getElementById('formPanel').scrollIntoView({ behavior: 'smooth' });
+  } catch (err) {
+    console.error('Error saat membuka baris di form:', err);
+    showToast('Gagal memuat baris ke form.', 'error');
+  }
 }
 
 function resetForm() {
-  document.getElementById('entryForm').reset();
-  document.getElementById('editIndex').value = '-1';
-  document.getElementById('formTitle').textContent = 'Form Input Berkas Baru';
-  document.getElementById('editBadge').classList.add('hidden');
-  ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima'].forEach(clearPad);
+  try {
+    const form = document.getElementById('entryForm');
+    if (form) form.reset();
+    document.getElementById('editIndex').value = '-1';
+    document.getElementById('formTitle').textContent = 'Form Input Berkas Baru';
+    document.getElementById('editBadge').classList.add('hidden');
+    ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima'].forEach(clearPad);
+  } catch (err) {
+    console.error('Error saat mereset form:', err);
+  }
 }
 
 function saveFromForm(e) {
-  e.preventDefault();
-  const idx = parseInt(document.getElementById('editIndex').value, 10);
-  const item = {
-    jenis: document.getElementById('fJenis').value.trim(),
-    tglDiminta: document.getElementById('fTglDiminta').value,
-    jmlDiminta: document.getElementById('fJmlDiminta').value,
-    tglTerima: document.getElementById('fTglTerima').value,
-    jmlTerima: document.getElementById('fJmlTerima').value,
-    namaTerimaSerah: document.getElementById('fNamaTerimaSerah').value.trim(),
-    ttdTerimaSerah: pads['padTerimaSerah'] ? pads['padTerimaSerah'].toDataURL() : '',
-    namaTerimaTerima: document.getElementById('fNamaTerimaTerima').value.trim(),
-    ttdTerimaTerima: pads['padTerimaTerima'] ? pads['padTerimaTerima'].toDataURL() : '',
-    tglKembali: document.getElementById('fTglKembali').value,
-    jmlKembali: document.getElementById('fJmlKembali').value,
-    namaKembaliSerah: document.getElementById('fNamaKembaliSerah').value.trim(),
-    ttdKembaliSerah: pads['padKembaliSerah'] ? pads['padKembaliSerah'].toDataURL() : '',
-    namaKembaliTerima: document.getElementById('fNamaKembaliTerima').value.trim(),
-    ttdKembaliTerima: pads['padKembaliTerima'] ? pads['padKembaliTerima'].toDataURL() : '',
-    ket: document.getElementById('fKet').value.trim()
-  };
-
-  let targetRowNumber = 1;
-  if (idx >= 0 && idx < rows.length) {
-    rows[idx] = item;
-    targetRowNumber = idx + 1;
-  } else {
-    const firstEmptyIdx = rows.findIndex(r => isRowEmpty(r));
-    if (firstEmptyIdx !== -1) {
-      rows[firstEmptyIdx] = item;
-      targetRowNumber = firstEmptyIdx + 1;
-    } else {
-      rows.push(item);
-      targetRowNumber = rows.length;
-    }
+  if (e && typeof e.preventDefault === 'function') {
+    e.preventDefault();
   }
+  try {
+    const jenisInput = document.getElementById('fJenis');
+    const jenisVal = jenisInput ? jenisInput.value.trim() : '';
+    if (!jenisVal) {
+      showToast('Jenis Dokumen wajib diisi.', 'warn');
+      if (jenisInput) jenisInput.focus();
+      return;
+    }
 
-  saveState(true);
-  renderTable();
-  resetForm();
-  setViewMode('sheet');
-  showToast(`Berkas tersimpan di Baris #${targetRowNumber}.`);
+    const idx = parseInt(document.getElementById('editIndex').value, 10);
+    const item = {
+      jenis: jenisVal,
+      tglDiminta: document.getElementById('fTglDiminta').value,
+      jmlDiminta: document.getElementById('fJmlDiminta').value,
+      tglTerima: document.getElementById('fTglTerima').value,
+      jmlTerima: document.getElementById('fJmlTerima').value,
+      namaTerimaSerah: document.getElementById('fNamaTerimaSerah').value.trim(),
+      ttdTerimaSerah: pads['padTerimaSerah'] ? pads['padTerimaSerah'].toDataURL() : '',
+      namaTerimaTerima: document.getElementById('fNamaTerimaTerima').value.trim(),
+      ttdTerimaTerima: pads['padTerimaTerima'] ? pads['padTerimaTerima'].toDataURL() : '',
+      tglKembali: document.getElementById('fTglKembali').value,
+      jmlKembali: document.getElementById('fJmlKembali').value,
+      namaKembaliSerah: document.getElementById('fNamaKembaliSerah').value.trim(),
+      ttdKembaliSerah: pads['padKembaliSerah'] ? pads['padKembaliSerah'].toDataURL() : '',
+      namaKembaliTerima: document.getElementById('fNamaKembaliTerima').value.trim(),
+      ttdKembaliTerima: pads['padKembaliTerima'] ? pads['padKembaliTerima'].toDataURL() : '',
+      ket: document.getElementById('fKet').value.trim()
+    };
+
+    let targetRowNumber = 1;
+    if (!Number.isNaN(idx) && idx >= 0 && idx < rows.length) {
+      rows[idx] = item;
+      targetRowNumber = idx + 1;
+    } else {
+      const firstEmptyIdx = rows.findIndex(r => isRowEmpty(r));
+      if (firstEmptyIdx !== -1) {
+        rows[firstEmptyIdx] = item;
+        targetRowNumber = firstEmptyIdx + 1;
+      } else {
+        rows.push(item);
+        targetRowNumber = rows.length;
+      }
+    }
+
+    saveState(true);
+    renderTable();
+    resetForm();
+    showToast(`Berkas tersimpan di Baris #${targetRowNumber}.`);
+  } catch (err) {
+    console.error('Error saat menyimpan form:', err);
+    showToast(`Gagal menyimpan data form: ${err.message}`, 'error');
+  }
 }
 
 function openSigModal(rowIndex, nameField, sigField, label) {
@@ -1893,6 +1544,26 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+function normalizeDateInput(val) {
+  if (!val) return '';
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  const parsed = new Date(str);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return '';
+}
+
 function renderSigCell(index, nameField, sigField, label) {
   const name = rows[index][nameField];
   const sig = rows[index][sigField];
@@ -1907,6 +1578,7 @@ function renderSigCell(index, nameField, sigField, label) {
 function renderTable() {
   const tbody = document.getElementById('tableBody');
   const query = (document.getElementById('searchBox').value || '').toLowerCase().trim();
+  if (!tbody) return;
   tbody.innerHTML = '';
 
   rows.forEach((r, idx) => {
@@ -1947,6 +1619,8 @@ function renderTable() {
 function setViewMode(mode) {
   const formPanel = document.getElementById('formPanel');
   const sheetPanel = document.getElementById('sheetPanel');
+  if (!formPanel || !sheetPanel) return;
+
   const btns = {
     sheet: document.getElementById('btnViewSheet'),
     form: document.getElementById('btnViewForm')
@@ -1965,11 +1639,11 @@ function setViewMode(mode) {
   if (activeMode === 'sheet') {
     formPanel.classList.add('hidden');
     sheetPanel.classList.remove('hidden');
-    sheetPanel.className = 'w-full lg:col-span-12 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2 sm:p-3 md:p-4 sheet-container';
+    sheetPanel.className = 'w-full lg:col-span-12 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-3 md:p-4 sheet-container';
   } else {
     sheetPanel.classList.add('hidden');
     formPanel.classList.remove('hidden');
-    formPanel.className = 'no-print w-full lg:col-span-8 lg:col-start-3 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-2.5 sm:p-5';
+    formPanel.className = 'no-print w-full lg:col-span-8 lg:col-start-3 bg-white rounded-lg sm:rounded-xl shadow-sm border border-slate-200 p-3 sm:p-5';
   }
 
   ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima'].forEach(id => {
@@ -1977,12 +1651,64 @@ function setViewMode(mode) {
   });
 }
 
+function toggleMobileSyncBar() {
+  const bar = document.getElementById('syncBarDetails');
+  const btn = document.getElementById('btnToggleSyncBar');
+  if (!bar) return;
+  const isHidden = bar.classList.contains('hidden');
+  if (isHidden) {
+    bar.classList.remove('hidden');
+    bar.classList.add('flex');
+    if (btn) btn.textContent = 'Sync ▴';
+  } else {
+    bar.classList.add('hidden');
+    bar.classList.remove('flex');
+    if (btn) btn.textContent = 'Sync ▾';
+  }
+}
+
+function exportXLSX() {
+  const aoa = buildSheetValues();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 12 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 12 } },
+    { s: { r: 3, c: 0 }, e: { r: 4, c: 0 } },
+    { s: { r: 3, c: 1 }, e: { r: 4, c: 1 } },
+    { s: { r: 3, c: 2 }, e: { r: 4, c: 2 } },
+    { s: { r: 3, c: 3 }, e: { r: 4, c: 3 } },
+    { s: { r: 3, c: 4 }, e: { r: 3, c: 7 } },
+    { s: { r: 3, c: 8 }, e: { r: 3, c: 11 } },
+    { s: { r: 3, c: 12 }, e: { r: 4, c: 12 } }
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Tanda Terima');
+  XLSX.writeFile(wb, 'tanda-terima-permintaan-dokumen.xlsx');
+  showToast('File Excel (.xlsx) berhasil diunduh.');
+}
+
+function exportJSON() {
+  const payload = {
+    mainTitle: document.getElementById('docMainTitle').value,
+    subTitle: document.getElementById('docSubTitle').value,
+    rows
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'backup-tanda-terima-dokumen.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('File backup JSON berhasil diunduh.');
+}
+
 window.addEventListener('DOMContentLoaded', () => {
   ['padTerimaSerah', 'padTerimaTerima', 'padKembaliSerah', 'padKembaliTerima', 'modalPad'].forEach(initCanvasPad);
-  setViewMode('sheet');
   loadGoogleConfig();
   loadState();
-  if (googleConfig.webhookUrl && googleConfig.sheetLocked) {
+  setViewMode('sheet');
+  if (googleConfig.webhookUrl && googleConfig.autoSync) {
     pullFromGoogleSheets();
   }
   loadGsiScript().then((ok) => {
