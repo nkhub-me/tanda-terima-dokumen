@@ -12,17 +12,13 @@ const APPS_SCRIPT_TEMPLATE = `function doPost(e) {
     const props = PropertiesService.getScriptProperties();
 
     let ss = null;
-    if (data.spreadsheetId && data.spreadsheetId !== 'AUTO_CREATE') {
-      ss = SpreadsheetApp.openById(data.spreadsheetId);
-    } else if (props.getProperty('AUTO_SPREADSHEET_ID')) {
-      ss = SpreadsheetApp.openById(props.getProperty('AUTO_SPREADSHEET_ID'));
+    const targetSheetId = (data.spreadsheetId && data.spreadsheetId !== 'AUTO_CREATE')
+      ? data.spreadsheetId
+      : (props.getProperty('AUTO_SPREADSHEET_ID') || '${DEFAULT_SPREADSHEET_ID}');
+    if (!targetSheetId) {
+      return jsonOut({ ok: false, error: 'Spreadsheet ID belum diatur. Fitur buat spreadsheet baru dimatikan.' });
     }
-
-    if (action === 'create_spreadsheet' || !ss) {
-      const title = data.spreadsheetTitle || ((data.mainTitle || 'Tanda Terima Berkas') + ' - ' + (data.subTitle || 'BPR Modern Expres Cabang Luwuk'));
-      ss = SpreadsheetApp.create(title);
-      props.setProperty('AUTO_SPREADSHEET_ID', ss.getId());
-    }
+    ss = SpreadsheetApp.openById(targetSheetId);
 
     const targetFolder = getTargetDriveFolder(data.folderId, data.rootFolderName || 'Tanda Terima Berkas - BPR Luwuk');
     if (targetFolder) {
@@ -202,6 +198,32 @@ function doGet(e) {
           jmlTerima: String(r[5] || ''),
           namaTerimaSerah: String(r[6] || ''),
           ttdTerimaSerah: sigs.ttdTerimaSerah || '',
+          namaTerimaTerima: String(r[7] || ''),
+          ttdTerimaTerima: sigs.ttdTerimaTerima || '',
+          tglKembali: formatCellDateYMD(r[8], tz),
+          jmlKembali: String(r[9] || ''),
+          namaKembaliSerah: String(r[10] || ''),
+          ttdKembaliSerah: sigs.ttdKembaliSerah || '',
+          namaKembaliTerima: String(r[11] || ''),
+          ttdKembaliTerima: sigs.ttdKembaliTerima || '',
+          ket: String(r[12] || '')
+        });
+      });
+    }
+    return jsonOut({
+      ok: true,
+      spreadsheetId: ss.getId(),
+      spreadsheetUrl: ss.getUrl(),
+      sheetName: sheet.getName(),
+      mainTitle: mainTitle,
+      subTitle: subTitle,
+      rows: rows
+    });
+  } catch (err) {
+    return jsonOut({ ok: false, error: err.message });
+  }
+}
+
 function getTargetDriveFolder(folderId, folderName) {
   if (folderId) {
     try {
@@ -622,29 +644,12 @@ function buildSheetValues() {
 }
 
 async function syncViaOAuth() {
-  if (!googleConfig.spreadsheetId) {
-    const title1 = document.getElementById('docMainTitle').value || 'TANDA TERIMA PERMINTAAN DAN PEMERIKSAAN BERKAS';
-    const title2 = document.getElementById('docSubTitle').value || 'BPR MODERN EXPRES CABANG LUWUK';
-    const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${oauthToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-    if (createRes.ok) {
-      const created = await createRes.json();
-      googleConfig.spreadsheetId = created.spreadsheetId;
-      googleConfig.sheetName = (created.sheets && created.sheets[0] && created.sheets[0].properties && created.sheets[0].properties.title) || 'Tanda Terima';
-      await moveFileToConfiguredDriveFolder(googleConfig.spreadsheetId);
-      saveGoogleConfigStorage();
-    } else {
-      throw new Error(`HTTP ${createRes.status}`);
-    }
+  const spreadsheetId = googleConfig.spreadsheetId || DEFAULT_SPREADSHEET_ID;
+  if (!spreadsheetId) {
+    throw new Error('Spreadsheet ID belum diisi. Fitur buat spreadsheet baru dimatikan.');
   }
 
   const sheetName = googleConfig.sheetName || 'Tanda Terima';
-  const spreadsheetId = googleConfig.spreadsheetId;
   const range = `${sheetName}!A1:M${Math.max(10, buildSheetValues().length + 5)}`;
 
   await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:clear`, {
@@ -857,80 +862,7 @@ async function pullFromGoogleSheets() {
 }
 
 async function createSpreadsheetInDrive() {
-  const title1 = document.getElementById('docMainTitle').value || 'TANDA TERIMA PERMINTAAN DAN PEMERIKSAAN BERKAS';
-  const title2 = document.getElementById('docSubTitle').value || 'BPR MODERN EXPRES CABANG LUWUK';
-  const defaultName = `${title1} - ${title2} (${new Date().toISOString().slice(0, 10)})`;
-
-  if (googleConfig.webhookUrl) {
-    try {
-      setSyncStatus('Membuat Spreadsheet baru di Drive...', 'syncing');
-      const res = await sendWebhookPayload({
-        action: 'create_spreadsheet',
-        spreadsheetTitle: defaultName,
-        mainTitle: title1,
-        subTitle: title2,
-        rows
-      });
-      if (res && res.ok === false) {
-        throw new Error(res.error || 'Gagal membuat spreadsheet via Web App');
-      }
-      if (res && res.spreadsheetId) {
-        googleConfig.spreadsheetId = res.spreadsheetId;
-        if (res.sheetName) googleConfig.sheetName = res.sheetName;
-        saveGoogleConfigStorage();
-        setSyncStatus('Spreadsheet baru aktif di Drive', 'ok');
-        showToast('Spreadsheet baru berhasil dibuat & dihubungkan ke Drive!');
-      } else {
-        setSyncStatus('Permintaan buat Sheet terkirim (cek Drive)', 'ok');
-        showToast('Permintaan buat spreadsheet baru telah dikirim ke Apps Script Anda.');
-      }
-      return;
-    } catch (err) {
-      setSyncStatus('Gagal membuat spreadsheet', 'error');
-      showToast(`Gagal via Web App: ${err.message}`, 'error');
-      openGoogleSettings();
-      return;
-    }
-  }
-
-  if (!oauthToken) {
-    if (googleConfig.clientId) {
-      connectGoogle(() => createSpreadsheetInDrive());
-    } else {
-      openGoogleSettings();
-      showToast('Silakan tempelkan Google Apps Script Web App URL (atau isi Client ID OAuth) terlebih dahulu.', 'warn');
-    }
-    return;
-  }
-
-  try {
-    setSyncStatus('Membuat Spreadsheet di Google Drive...', 'syncing');
-    const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${oauthToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        properties: { title: defaultName },
-        sheets: [{ properties: { title: googleConfig.sheetName || 'Tanda Terima' } }]
-      })
-    });
-    if (!createRes.ok) throw new Error(`HTTP ${createRes.status}`);
-    const created = await createRes.json();
-
-    googleConfig.spreadsheetId = created.spreadsheetId;
-    googleConfig.sheetName = (created.sheets && created.sheets[0] && created.sheets[0].properties && created.sheets[0].properties.title) || 'Tanda Terima';
-    await moveFileToConfiguredDriveFolder(googleConfig.spreadsheetId);
-    saveGoogleConfigStorage();
-
-    await syncViaOAuth();
-    setSyncStatus('Spreadsheet baru aktif di Drive', 'ok');
-    showToast('Spreadsheet baru berhasil dibuat & disatukan ke folder Drive!');
-  } catch (err) {
-    setSyncStatus('Gagal membuat spreadsheet', 'error');
-    showToast(`Gagal membuat spreadsheet: ${err.message}`, 'error');
-  }
+  showToast('Fitur buat spreadsheet baru telah dimatikan. Aplikasi menggunakan Spreadsheet yang sudah terhubung.', 'warn');
 }
 
 async function backupToGoogleDrive() {
