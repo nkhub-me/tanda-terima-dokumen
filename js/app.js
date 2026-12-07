@@ -1134,6 +1134,26 @@ async function sendWebhookPayload(extraPayload = {}) {
   }
 }
 
+function compressSignatureCanvas(sourceCanvas, maxWidth = 260) {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  if (!w || !h) return '';
+
+  const scale = w > maxWidth ? maxWidth / w : 1;
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = Math.max(1, Math.round(w * scale));
+  outCanvas.height = Math.max(1, Math.round(h * scale));
+
+  const outCtx = outCanvas.getContext('2d');
+  outCtx.drawImage(sourceCanvas, 0, 0, outCanvas.width, outCanvas.height);
+
+  const webp = outCanvas.toDataURL('image/webp', 0.75);
+  if (webp && webp.startsWith('data:image/webp') && webp.length < 45000) {
+    return webp;
+  }
+  return outCanvas.toDataURL('image/png');
+}
+
 function initCanvasPad(canvasId) {
   const canvas = document.getElementById(canvasId);
   if (!canvas) return;
@@ -1143,13 +1163,13 @@ function initCanvasPad(canvasId) {
 
   function resizeCanvas() {
     const rect = canvas.getBoundingClientRect();
-    if (rect.width === 0) return;
-    const temp = hasInk ? canvas.toDataURL() : '';
-    canvas.width = rect.width * 2;
-    canvas.height = rect.height * 2;
+    if (rect.width === 0 || rect.height === 0) return;
+    const temp = hasInk ? canvas.toDataURL('image/png') : '';
+    canvas.width = Math.round(rect.width * 1.5);
+    canvas.height = Math.round(rect.height * 1.5);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.scale(2, 2);
-    ctx.lineWidth = 1.8;
+    ctx.scale(1.5, 1.5);
+    ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = '#0f172a';
@@ -1172,6 +1192,7 @@ function initCanvasPad(canvasId) {
 
   function start(e) {
     e.preventDefault();
+    if (canvas.width === 0) resizeCanvas();
     drawing = true;
     hasInk = true;
     const pos = getPos(e);
@@ -1204,8 +1225,10 @@ function initCanvasPad(canvasId) {
     resize: resizeCanvas,
     clear: () => {
       try {
-        const rect = canvas.getBoundingClientRect();
-        ctx.clearRect(0, 0, rect.width || canvas.width, rect.height || canvas.height);
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
         hasInk = false;
       } catch (err) {
         console.warn('Gagal membersihkan canvas:', err);
@@ -1214,7 +1237,7 @@ function initCanvasPad(canvasId) {
     isEmpty: () => !hasInk,
     toDataURL: () => {
       try {
-        return hasInk ? canvas.toDataURL('image/png') : '';
+        return hasInk ? compressSignatureCanvas(canvas, 260) : '';
       } catch (err) {
         console.warn('Gagal mengambil gambar tanda tangan:', err);
         return '';
@@ -1222,12 +1245,16 @@ function initCanvasPad(canvasId) {
     },
     loadDataURL: (url) => {
       try {
+        if (canvas.width === 0) resizeCanvas();
         const rect = canvas.getBoundingClientRect();
-        const w = rect.width || (canvas.width / 2) || 150;
-        const h = rect.height || (canvas.height / 2) || 110;
-        ctx.clearRect(0, 0, w, h);
+        const w = rect.width || (canvas.width / 1.5) || 200;
+        const h = rect.height || (canvas.height / 1.5) || 110;
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
         hasInk = false;
-        if (!url) return;
+        if (!url || !String(url).startsWith('data:image/')) return;
         const img = new Image();
         img.onload = () => {
           try {
@@ -1402,6 +1429,9 @@ function editRowInForm(index) {
   try {
     const r = rows[index];
     if (!r) return;
+
+    setViewMode('form');
+
     document.getElementById('editIndex').value = index;
     document.getElementById('formTitle').textContent = `Edit Baris #${index + 1}`;
     const badge = document.getElementById('editBadge');
@@ -1421,12 +1451,13 @@ function editRowInForm(index) {
     document.getElementById('fNamaKembaliTerima').value = r.namaKembaliTerima || '';
     document.getElementById('fKet').value = r.ket || '';
 
-    pads['padTerimaSerah']?.loadDataURL(r.ttdTerimaSerah || '');
-    pads['padTerimaTerima']?.loadDataURL(r.ttdTerimaTerima || '');
-    pads['padKembaliSerah']?.loadDataURL(r.ttdKembaliSerah || '');
-    pads['padKembaliTerima']?.loadDataURL(r.ttdKembaliTerima || '');
+    setTimeout(() => {
+      pads['padTerimaSerah']?.loadDataURL(r.ttdTerimaSerah || '');
+      pads['padTerimaTerima']?.loadDataURL(r.ttdTerimaTerima || '');
+      pads['padKembaliSerah']?.loadDataURL(r.ttdKembaliSerah || '');
+      pads['padKembaliTerima']?.loadDataURL(r.ttdKembaliTerima || '');
+    }, 40);
 
-    setViewMode('form');
     document.getElementById('formPanel').scrollIntoView({ behavior: 'smooth' });
   } catch (err) {
     console.error('Error saat membuka baris di form:', err);
@@ -1567,9 +1598,10 @@ function normalizeDateInput(val) {
 function renderSigCell(index, nameField, sigField, label) {
   const name = rows[index][nameField];
   const sig = rows[index][sigField];
+  const hasValidSig = sig && String(sig).startsWith('data:image/');
   return `
     <div class="sig-box-cell" onclick="openSigModal(${index}, '${nameField}', '${sigField}', '${label}')" title="Klik untuk isi Nama &amp; Tanda Tangan">
-      ${sig ? `<img src="${sig}" class="sig-thumb" alt="TTD" />` : `<span class="no-print text-[10px] text-blue-600 font-medium">+ Isi TTD</span>`}
+      ${hasValidSig ? `<img src="${sig}" class="sig-thumb" alt="TTD" />` : `<span class="no-print text-[10px] text-blue-600 font-medium">+ Isi TTD</span>`}
       ${name ? `<span class="font-semibold text-[11px] text-slate-800 mt-0.5 leading-tight">${escapeHtml(name)}</span>` : ''}
     </div>
   `;
